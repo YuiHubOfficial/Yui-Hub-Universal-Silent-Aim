@@ -189,6 +189,8 @@ local Services = {
     HttpService       = SafeService("HttpService"),
     Marketplace       = SafeService("MarketplaceService"),
     ReplicatedStorage = SafeService("ReplicatedStorage"),
+    GuiService        = SafeService("GuiService"),
+    TextChatService   = SafeService("TextChatService"),
 }
 
 local Players           = Services.Players
@@ -199,6 +201,8 @@ local Lighting          = Services.Lighting
 local Stats             = Services.Stats
 local HttpService       = Services.HttpService
 local ReplicatedStorage = Services.ReplicatedStorage
+local GuiService        = Services.GuiService
+local TextChatService   = Services.TextChatService
 local Player            = Players.LocalPlayer or Players.PlayerAdded:Wait()
 
 local M = {
@@ -295,6 +299,19 @@ local OriginalState = {
 local DefaultConfig = {
     KorbloxRight     = false,
     Headless         = false,
+    HideNameEnabled  = false,
+    HideNameAlias    = "ANONYMOUS",
+
+    GunFireRateEnabled    = false,
+    GunFireRateValue      = 1200,
+    GunBulletSpeedEnabled = false,
+    GunBulletSpeedValue   = 5000,
+    GunRangeEnabled       = false,
+    GunRangeValue         = math.huge,
+    GunNoRecoil           = false,
+    GunNoSpread           = false,
+    GunNoDrop             = false,
+    GunInfAmmo            = false,
 
     ScriptZeroLag    = true,
     AIPerfMode       = false,
@@ -1194,7 +1211,7 @@ do
                 Text = tName,
                 TextColor3 = Theme.Muted,
                 Font = Enum.Font.GothamBold,
-                TextSize = 9,
+                TextSize = (#TabNames >= 7) and 8 or 9,
                 ZIndex = 5,
             }, TabBtnHolder)
             TabButtons[tName] = btn
@@ -2317,6 +2334,134 @@ end
 local PlayerCache = {}
 local playerCacheLoopStarted = false
 local lastCombatDt = 1 / 60
+local GunMods = {}
+local RemoteNameCache = setmetatable({}, {__mode = "k"})
+local function getSafeInstName(inst)
+    if typeof(inst) ~= "Instance" then return nil end
+    local cached = RemoteNameCache[inst]
+    if cached ~= nil then
+        return cached ~= false and cached or nil
+    end
+    local ok, n = pcall(function() return inst.Name end)
+    if ok and type(n) == "string" then
+        RemoteNameCache[inst] = n
+        return n
+    end
+    RemoteNameCache[inst] = false
+    return nil
+end
+
+local SHIELD_ATTR_KW = {
+    "forcefield", "spawnshield", "spawnprotect", "invincible", "invulnerable",
+    "immortal", "godmode", "safezone", "insafezone", "protected", "shielded",
+    "spawnimmune", "immunity",
+}
+
+local function matchesShieldKeyword(nameStr)
+    if type(nameStr) ~= "string" or nameStr == "" then return false end
+    local nl = nameStr:lower()
+    for _, kw in ipairs(SHIELD_ATTR_KW) do
+        if nl:find(kw, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+local function isPlayerShielded(plr, char, hum)
+    if not (char and char.Parent) then return false end
+    if char:FindFirstChildOfClass("ForceField") then
+        return true
+    end
+    if hum and (hum.MaxHealth == math.huge or hum.Health == math.huge or hum.MaxHealth >= 1e8 or hum.Health >= 1e8) then
+        return true
+    end
+    local okRec, ff = pcall(char.FindFirstChildWhichIsA, char, "ForceField", true)
+    if okRec and ff and not ff:FindFirstAncestorOfClass("Tool") then
+        return true
+    end
+    for _, obj in ipairs({plr, char, hum}) do
+        if obj and obj.Parent then
+            local okA, attrs = pcall(obj.GetAttributes, obj)
+            if okA and type(attrs) == "table" then
+                for k, v in pairs(attrs) do
+                    if matchesShieldKeyword(tostring(k)) and (v == true or (type(v) == "number" and v > 0)) then
+                        return true
+                    end
+                end
+            end
+        end
+    end
+    for _, box in ipairs({char, plr}) do
+        if box and box.Parent then
+            for _, child in ipairs(box:GetChildren()) do
+                if not (child:IsA("Tool") or child:IsA("Accessory")) then
+                    local cn = child.Name:lower()
+                    if matchesShieldKeyword(cn) or cn == "shield" then
+                        if child:IsA("BoolValue") then
+                            if child.Value == true then return true end
+                        elseif child:IsA("IntValue") or child:IsA("NumberValue") then
+                            if child.Value > 0 then return true end
+                        elseif child:IsA("Folder") or child:IsA("Configuration") or child:IsA("ForceField") then
+                            return true
+                        end
+                    elseif child:IsA("BasePart") and child.Material == Enum.Material.ForceField and child.Transparency < 0.98 then
+                        return true
+                    end
+                end
+            end
+        end
+    end
+    return false
+end
+
+local ActiveShieldParts = {}
+local ActiveShieldSet = setmetatable({}, {__mode = "k"})
+local shieldRp = RaycastParams.new()
+shieldRp.FilterType = Enum.RaycastFilterType.Include
+shieldRp.IgnoreWater = true
+
+local function isWorldShieldDomePart(inst)
+    if not (inst and inst:IsA("BasePart") and inst.Parent and inst:IsDescendantOf(workspace)) then
+        return false
+    end
+    if inst.Transparency >= 0.98 then
+        return false
+    end
+    if inst:FindFirstAncestorOfClass("Accessory") or inst:FindFirstAncestorOfClass("Tool") then
+        return false
+    end
+    local mdl = inst:FindFirstAncestorOfClass("Model")
+    if mdl and Players:GetPlayerFromCharacter(mdl) then
+        return false
+    end
+    if inst.Material == Enum.Material.ForceField then
+        return true
+    end
+    local cur = inst
+    for _ = 1, 3 do
+        if not cur or cur == workspace then break end
+        local nl = cur.Name:lower()
+        if nl:find("baseshield", 1, true) or nl:find("spawnshield", 1, true)
+            or nl:find("shielddome", 1, true) or nl:find("forcefield", 1, true)
+            or nl:find("safezone", 1, true) or nl:find("spawnzone", 1, true)
+            or nl:find("spawnbarrier", 1, true) or nl:find("shieldwall", 1, true)
+            or nl == "shield" or nl == "dome" then
+            if inst:GetAttribute("Enabled") ~= false and inst:GetAttribute("Active") ~= false then
+                return true
+            end
+        end
+        cur = cur.Parent
+    end
+    return false
+end
+
+local function registerShieldCandidate(inst)
+    if not ActiveShieldSet[inst] and isWorldShieldDomePart(inst) then
+        ActiveShieldSet[inst] = true
+        ActiveShieldParts[#ActiveShieldParts + 1] = inst
+    end
+end
 
 local function refreshPlayerCacheEntry(plr)
     if not plr or not plr.Parent then
@@ -2348,9 +2493,7 @@ local function refreshPlayerCacheEntry(plr)
         if not (sameChar and entry.primary and entry.primary.Parent == char) then
             entry.primary = char.PrimaryPart or entry.root
         end
-        if not (sameChar and entry.ff and entry.ff.Parent == char) then
-            entry.ff = char:FindFirstChildOfClass("ForceField")
-        end
+        entry.ff = isPlayerShielded(plr, char, entry.hum) or nil
         entry.char = char
         entry.targetPart = entry.head
     else
@@ -2370,21 +2513,25 @@ end
 
 local function bindCharCacheSignals(plr, newChar)
     if not newChar then return end
-    local childAddConn, childRemConn
+    local childAddConn, childRemConn, attrConn
     childAddConn = Core.trackCombat(newChar.ChildAdded:Connect(function(child)
-        if child and (child:IsA("ForceField") or child:IsA("Humanoid") or child.Name == "Head" or child.Name == "HumanoidRootPart") then
+        if child and (child:IsA("ForceField") or child:IsA("Humanoid") or child.Name == "Head" or child.Name == "HumanoidRootPart" or matchesShieldKeyword(child.Name) or child.Name:lower() == "shield") then
             refreshPlayerCacheEntry(plr)
         end
     end))
     childRemConn = Core.trackCombat(newChar.ChildRemoved:Connect(function(child)
-        if child and (child:IsA("ForceField") or child:IsA("Humanoid") or child.Name == "Head" or child.Name == "HumanoidRootPart") then
+        if child and (child:IsA("ForceField") or child:IsA("Humanoid") or child.Name == "Head" or child.Name == "HumanoidRootPart" or matchesShieldKeyword(child.Name) or child.Name:lower() == "shield") then
             refreshPlayerCacheEntry(plr)
         end
+    end))
+    attrConn = Core.trackCombat(newChar.AttributeChanged:Connect(function()
+        refreshPlayerCacheEntry(plr)
     end))
     Core.trackCombat(newChar.AncestryChanged:Connect(function(_, parent)
         if not parent then
             if childAddConn then pcall(function() childAddConn:Disconnect() end) end
             if childRemConn then pcall(function() childRemConn:Disconnect() end) end
+            if attrConn then pcall(function() attrConn:Disconnect() end) end
         end
     end))
 end
@@ -2419,6 +2566,10 @@ local function initPlayerCache()
     for k in pairs(PlayerCache) do
         PlayerCache[k] = nil
     end
+    table.clear(ActiveShieldParts)
+    for k in pairs(ActiveShieldSet) do
+        ActiveShieldSet[k] = nil
+    end
     for _, existingPlr in ipairs(Players:GetPlayers()) do
         hookPlayerCache(existingPlr)
     end
@@ -2426,12 +2577,36 @@ local function initPlayerCache()
     Core.trackCombat(Players.PlayerRemoving:Connect(function(leavingPlr)
         PlayerCache[leavingPlr] = nil
     end))
+    Core.trackCombat(workspace.DescendantAdded:Connect(function(inst)
+        if inst and inst:IsA("BasePart") then
+            registerShieldCandidate(inst)
+        end
+    end))
     local cacheGen = Runtime.Gen
     playerCacheLoopStarted = true
+    task.spawn(function()
+        local list = workspace:GetDescendants()
+        for idx, inst in ipairs(list) do
+            if cacheGen ~= Runtime.Gen or not Config.Active then break end
+            if inst:IsA("BasePart") then
+                registerShieldCandidate(inst)
+            end
+            if idx % 2000 == 0 then
+                task.wait()
+            end
+        end
+    end)
     task.spawn(function()
         while cacheGen == Runtime.Gen and Config.Active and playerCacheLoopStarted do
             for _, plr in ipairs(Players:GetPlayers()) do
                 refreshPlayerCacheEntry(plr)
+            end
+            for i = #ActiveShieldParts, 1, -1 do
+                local sp = ActiveShieldParts[i]
+                if not (sp and sp.Parent and sp:IsDescendantOf(workspace)) then
+                    ActiveShieldSet[sp] = nil
+                    table.remove(ActiveShieldParts, i)
+                end
             end
             task.wait(0.65)
         end
@@ -2649,12 +2824,43 @@ local function isLocalUsingLauncher()
     return false
 end
 
+local function isNearCenterOrCursor(cam, x, y)
+    local center1 = Vector2.zero
+    local vp = cam.ViewportSize
+    local center2 = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+    local mouseLoc = UIS:GetMouseLocation()
+    if UIS.TouchEnabled or UIS.MouseBehavior == Enum.MouseBehavior.LockCenter then
+        center1 = center2
+    else
+        center1 = mouseLoc
+    end
+    local inset = Vector2.zero
+    pcall(function()
+        if GuiService then
+            inset = GuiService:GetGuiInset()
+        end
+    end)
+    local center3 = mouseLoc - inset
+    for _, c in ipairs({center1, center2, mouseLoc, center3}) do
+        local dx, dy = x - c.X, y - c.Y
+        if (dx * dx + dy * dy) <= 7225 then
+            return true
+        end
+    end
+    return false
+end
+
 local function isWindowOrPassPart(inst, inEnemyVeh)
     if not inst or not inst:IsA("BasePart") then
         return false
     end
     if inst:IsA("Seat") or inst:IsA("VehicleSeat") then
         return true
+    end
+    local n = inst.Name:lower()
+    if inst.Material == Enum.Material.ForceField or n:find("shield", 1, true) or n:find("forcefield", 1, true)
+        or n:find("safezone", 1, true) or n:find("barrier", 1, true) or isWorldShieldDomePart(inst) then
+        return false
     end
     local p = inst.Parent
     if p and (p:IsA("Accessory") or p:IsA("Tool")) then
@@ -2663,16 +2869,17 @@ local function isWindowOrPassPart(inst, inEnemyVeh)
     if inst:GetAttribute("BulletPassthrough") == true then
         return true
     end
-    local n = inst.Name:lower()
     if n:find("window") or n:find("glass") or n:find("windshield") or n:find("windscreen") or n:find("canopy") or n:find("visor") then
         return true
     end
-    if inst.Material == Enum.Material.Glass or inst.Material == Enum.Material.ForceField then
+    if inst.Material == Enum.Material.Glass then
         return true
     end
     local tr = inst.Transparency
     if tr >= 0.15 and tr <= 0.95 then
-        return true
+        if inst.Material ~= Enum.Material.Neon and (inEnemyVeh or inst.Material == Enum.Material.SmoothPlastic or inst.Material == Enum.Material.Plastic or not inst.CanCollide or M.min(inst.Size.X, inst.Size.Y, inst.Size.Z) <= 2.5) then
+            return true
+        end
     end
     if not inst.CanCollide and tr > 0.95 then
         if n:find("hitbox") or n:find("armor") or n:find("hull") or n:find("shield") then
@@ -2681,6 +2888,669 @@ local function isWindowOrPassPart(inst, inEnemyVeh)
         return not inEnemyVeh
     end
     return false
+end
+
+do
+    local TableVault = setmetatable({}, {__mode = "k"})
+    local ValueVault = setmetatable({}, {__mode = "k"})
+    local AttrVault  = setmetatable({}, {__mode = "k"})
+
+    local AmmoTableVault = setmetatable({}, {__mode = "k"})
+    local AmmoValueVault = setmetatable({}, {__mode = "k"})
+    local AmmoAttrVault  = setmetatable({}, {__mode = "k"})
+
+    local WeaponTablesSet = setmetatable({}, {__mode = "k"})
+    local WeaponTablesList = {}
+    local ScannedModules = setmetatable({}, {__mode = "k"})
+    local rsScanDone = false
+    local gcScanLastT = -100
+    local watcherConns = {}
+
+    local AMMO_KEY_SET = {
+        ammo = true, currentammo = true, mag = true, magazine = true, clip = true,
+        ammoingun = true, ammoinmagazine = true, ammoinmag = true, magammo = true,
+        storedammo = true, reserveammo = true, spareammo = true, ammostorage = true,
+        storageammo = true, ammopool = true, poolammo = true, remainingammo = true,
+        maxammo = true, maxstoredammo = true, maxreserveammo = true,
+        shells = true, rockets = true, missiles = true, grenades = true,
+        launcherammo = true, turretammo = true, cannonammo = true,
+        rocketammo = true, missileammo = true,
+    }
+
+    local RATE_KEY_SET = {
+        firerate = true, shootrate = true, rpm = true, rateoffire = true, rof = true,
+        turretfirerate = true, burstrate = true, roundsperminute = true,
+        shotspersecond = true, cannonfirerate = true, rocketfirerate = true,
+    }
+
+    local DELAY_KEY_SET = {
+        firecooldown = true, shootcooldown = true, cooldown = true, firedelay = true,
+        shotdelay = true, rocketcooldown = true, missilecooldown = true,
+        cannoncooldown = true, turretcooldown = true, reloadtime = true,
+        reloadcooldown = true, reloaddelay = true, lockontime = true,
+        firetime = true, shootdelay = true, burstcooldown = true,
+        chamberspeed = true, chambertime = true,
+    }
+
+    local HEAT_KEY_SET = {
+        heatpershot = true, overheatincrement = true, heatrate = true, heatgain = true,
+    }
+
+    local SPEED_KEY_SET = {
+        muzzlevelocity = true, bulletspeed = true, shellspeed = true, projectilespeed = true,
+        rocketspeed = true, missilespeed = true, launchspeed = true, initialvelocity = true,
+        projectilevelocity = true, bulletvelocity = true,
+    }
+
+    local RANGE_KEY_SET = {
+        maxdistance = true, bulletrange = true, weaponrange = true, shellmaxdist = true,
+        maxrange = true, missilerange = true, rocketrange = true, lockonrange = true,
+        lockdistance = true, maxdist = true, effectiverange = true, maxbulletdistance = true,
+    }
+
+    local DROP_KEY_SET = {
+        bulletdrop = true, shellgravity = true, bulletgravity = true,
+        projectilegravity = true, gravityfactor = true, drop = true,
+    }
+
+    function GunMods.getFireRates()
+        if not Config.GunFireRateEnabled then
+            return nil, nil, nil
+        end
+        local raw = tonumber(Config.GunFireRateValue)
+        if raw == nil or raw ~= raw then raw = 1200 end
+        local rpm, sps, delay
+        if raw == M.huge or raw >= 60000 or raw <= 0 then
+            rpm, sps, delay = 60000, 1000, 0.005
+        elseif raw < 2 then
+            delay = M.max(0.005, raw)
+            sps = 1 / delay
+            rpm = 60 / delay
+        else
+            rpm = M.min(raw, 60000)
+            sps = rpm / 60
+            delay = M.max(0.005, 60 / rpm)
+        end
+        return rpm, sps, delay
+    end
+
+    function GunMods.getEffSpeed()
+        if not Config.GunBulletSpeedEnabled then
+            return nil
+        end
+        local raw = tonumber(Config.GunBulletSpeedValue)
+        if raw == nil or raw ~= raw then raw = 5000 end
+        if raw == M.huge or raw >= 95000 then
+            return 95000
+        end
+        return M.max(1, raw)
+    end
+
+    function GunMods.getEffRange()
+        if not Config.GunRangeEnabled then
+            return nil
+        end
+        local raw = tonumber(Config.GunRangeValue)
+        if raw == nil or raw ~= raw then raw = M.huge end
+        if raw == M.huge or raw >= 1e6 then
+            return 1e6
+        end
+        return M.max(1, raw)
+    end
+
+    local function cloneValue(v)
+        if type(v) ~= "table" then return v end
+        local c = {}
+        for k, sub in pairs(v) do
+            c[k] = sub
+        end
+        return c
+    end
+
+    local function isSafeTable(tbl)
+        if type(tbl) ~= "table" then return false end
+        if tbl == Config or tbl == DefaultConfig or tbl == Env or tbl == Runtime or tbl == OriginalState or tbl == Core or tbl == Visuals or tbl == GunMods then
+            return false
+        end
+        if table and table.isfrozen and table.isfrozen(tbl) then
+            if setreadonly then
+                pcall(setreadonly, tbl, false)
+            end
+            if table.isfrozen(tbl) then
+                return false
+            end
+        end
+        if getrawmetatable then
+            local okM, mt = pcall(getrawmetatable, tbl)
+            if okM and type(mt) == "table" and (type(rawget(mt, "__newindex")) == "function" or type(rawget(mt, "__index")) == "function") then
+                return false
+            end
+        end
+        return true
+    end
+
+    local function isChassisTable(tbl)
+        local c = 0
+        for _, k in ipairs({"MaxSteer", "Horsepower", "Torque", "WheelRadius", "Suspension", "GearRatios", "Throttle", "FinalDrive"}) do
+            if rawget(tbl, k) ~= nil then c += 1 end
+        end
+        return c >= 2
+    end
+
+    local function isWeaponConfigModuleName(inst)
+        local cur = inst
+        for depth = 1, 5 do
+            if not cur or cur == ReplicatedStorage or cur == workspace then break end
+            if cur:IsA("Tool") or cur:IsA("Configuration") then
+                return true
+            end
+            local nl = cur.Name:lower()
+            if nl:find("ui", 1, true) or nl:find("gui", 1, true) or nl:find("shop", 1, true)
+                or nl:find("store", 1, true) or nl:find("skin", 1, true) or nl:find("crate", 1, true)
+                or nl:find("sound", 1, true) or nl:find("audio", 1, true) or nl:find("anim", 1, true)
+                or nl:find("chassis", 1, true) or nl:find("wheel", 1, true) or nl:find("drive", 1, true)
+                or nl:find("admin", 1, true) or nl:find("cmdr", 1, true) or nl:find("chat", 1, true)
+                or nl:find("effect", 1, true) or nl:find("vfx", 1, true) then
+                return false
+            end
+            if nl:find("weapon", 1, true) or nl:find("gun", 1, true) or nl:find("acs", 1, true)
+                or nl:find("rocket", 1, true) or nl:find("missile", 1, true) or nl:find("cannon", 1, true)
+                or nl:find("turret", 1, true) or nl:find("projectile", 1, true) or nl:find("shell", 1, true)
+                or nl:find("ordnance", 1, true) or nl:find("firearm", 1, true) or nl:find("arsenal", 1, true)
+                or (depth <= 2 and (nl:find("setting", 1, true) or nl:find("config", 1, true) or nl == "stats" or nl == "data")) then
+                return true
+            end
+            cur = cur.Parent
+        end
+        return false
+    end
+
+    local function classifyModKey(kl, strictCtx)
+        if type(kl) ~= "string" or kl == "" then return nil, nil end
+        if kl:find("accuracy", 1, true) or kl:find("recovery", 1, true) or kl:find("decay", 1, true)
+            or kl:find("damp", 1, true) or kl:find("sound", 1, true) or kl:find("audio", 1, true)
+            or kl:find("anim", 1, true) or kl:find("cost", 1, true) or kl:find("price", 1, true)
+            or kl:find("walkspeed", 1, true) or kl:find("jumppower", 1, true) then
+            return nil, nil
+        end
+        if RATE_KEY_SET[kl] then
+            return "firerate", "rate"
+        elseif DELAY_KEY_SET[kl] then
+            return "firerate", "delay"
+        elseif HEAT_KEY_SET[kl] then
+            return "firerate", "zero"
+        elseif SPEED_KEY_SET[kl] or (strictCtx and (kl == "velocity" or kl == "speed" or kl == "flightspeed")) then
+            return "speed", "speed"
+        elseif RANGE_KEY_SET[kl] or (strictCtx and (kl == "range" or kl == "distance")) then
+            return "range", "range"
+        elseif strictCtx and (kl == "lifetime" or kl == "maxlifetime" or kl == "rocketlifetime" or kl == "missilelifetime") then
+            return "range", "lifetime"
+        elseif kl:find("recoil", 1, true) or kl:find("camshake", 1, true) or kl:find("camerashake", 1, true)
+            or kl:find("kickback", 1, true) or kl:find("gunkick", 1, true) or kl:find("viewkick", 1, true) then
+            return "recoil", "zero"
+        elseif kl:find("spread", 1, true) or kl:find("dispersion", 1, true) or kl:find("inaccuracy", 1, true)
+            or kl:find("bloom", 1, true) or kl:find("aimsway", 1, true) or kl:find("sway", 1, true) then
+            return "spread", "zero"
+        elseif DROP_KEY_SET[kl] or (strictCtx and (kl == "gravity" or kl == "acceleration")) then
+            return "drop", "zero"
+        end
+        return nil, nil
+    end
+
+    local function computeModdedValue(cat, mode, origVal)
+        local t = typeof(origVal)
+        if cat == "firerate" then
+            if not Config.GunFireRateEnabled then return nil end
+            local rpm, sps, delay = GunMods.getFireRates()
+            if t ~= "number" or origVal ~= origVal then return nil end
+            if mode == "zero" then
+                return 0
+            elseif mode == "delay" then
+                return delay
+            else
+                if origVal > 0 and origVal <= 3.5 then
+                    return delay
+                elseif origVal > 3.5 and origVal < 30 then
+                    return sps
+                else
+                    return rpm
+                end
+            end
+        elseif cat == "speed" then
+            if not Config.GunBulletSpeedEnabled then return nil end
+            local spd = GunMods.getEffSpeed()
+            if t == "number" then
+                return spd
+            elseif t == "Vector3" then
+                return origVal.Magnitude > 0.001 and (origVal.Unit * spd) or Vector3.new(0, 0, -spd)
+            end
+        elseif cat == "range" then
+            if not Config.GunRangeEnabled then return nil end
+            local rng = GunMods.getEffRange()
+            if t == "number" then
+                if mode == "lifetime" then
+                    return (rng >= 10000) and M.max(origVal, 30) or origVal
+                end
+                return rng
+            end
+        elseif cat == "recoil" then
+            if not Config.GunNoRecoil then return nil end
+            if t == "number" then return 0
+            elseif t == "boolean" then return false
+            elseif t == "Vector2" then return Vector2.zero
+            elseif t == "Vector3" then return Vector3.zero
+            elseif t == "table" and isSafeTable(origVal) then return "__RECURSE__" end
+        elseif cat == "spread" then
+            if not Config.GunNoSpread then return nil end
+            if t == "number" then return 0
+            elseif t == "Vector2" then return Vector2.zero
+            elseif t == "Vector3" then return Vector3.zero
+            elseif t == "table" and isSafeTable(origVal) then return "__RECURSE__" end
+        elseif cat == "drop" then
+            if not Config.GunNoDrop then return nil end
+            if t == "number" then return 0
+            elseif t == "Vector3" then return Vector3.zero
+            elseif t == "Vector2" then return Vector2.zero end
+        end
+        return nil
+    end
+
+    local function patchTableSubZero(tbl, cat, depth)
+        if depth > 3 or not isSafeTable(tbl) then return end
+        local bv = TableVault[tbl]
+        for k, v in pairs(tbl) do
+            local kt = typeof(v)
+            if kt == "number" and v ~= 0 then
+                if not bv then bv = {}; TableVault[tbl] = bv end
+                if not bv[k] then bv[k] = {cat = cat, orig = v} end
+                pcall(function() tbl[k] = 0 end)
+            elseif kt == "Vector2" and v ~= Vector2.zero then
+                if not bv then bv = {}; TableVault[tbl] = bv end
+                if not bv[k] then bv[k] = {cat = cat, orig = v} end
+                pcall(function() tbl[k] = Vector2.zero end)
+            elseif kt == "Vector3" and v ~= Vector3.zero then
+                if not bv then bv = {}; TableVault[tbl] = bv end
+                if not bv[k] then bv[k] = {cat = cat, orig = v} end
+                pcall(function() tbl[k] = Vector3.zero end)
+            elseif kt == "table" then
+                patchTableSubZero(v, cat, depth + 1)
+            end
+        end
+    end
+
+    local function patchTable(tbl, strictCtx, depth)
+        if depth > 3 or not isSafeTable(tbl) or isChassisTable(tbl) then return end
+        for k, v in pairs(tbl) do
+            if type(k) == "string" then
+                local kl = k:lower()
+                local cat, mode = classifyModKey(kl, strictCtx)
+                if cat then
+                    local bv = TableVault[tbl]
+                    local savedOrig = (bv and bv[k] and bv[k].orig ~= nil) and bv[k].orig or v
+                    local newVal = computeModdedValue(cat, mode, savedOrig)
+                    if newVal == "__RECURSE__" then
+                        patchTableSubZero(v, cat, depth + 1)
+                    elseif newVal ~= nil and v ~= newVal then
+                        if not bv then bv = {}; TableVault[tbl] = bv end
+                        if not bv[k] then bv[k] = {cat = cat, orig = cloneValue(v)} end
+                        pcall(function() tbl[k] = newVal end)
+                    end
+                elseif type(v) == "table" and isSafeTable(v) then
+                    if kl:find("recoil", 1, true) and Config.GunNoRecoil then
+                        patchTableSubZero(v, "recoil", depth + 1)
+                    elseif kl:find("spread", 1, true) and Config.GunNoSpread then
+                        patchTableSubZero(v, "spread", depth + 1)
+                    elseif kl == "settings" or kl == "stats" or kl == "config" or kl == "configuration" or kl == "variables" or kl == "variaveis" or kl == "bulletsettings" or kl == "rocketsettings" then
+                        patchTable(v, true, depth + 1)
+                    end
+                end
+            end
+        end
+    end
+
+    local function patchInstanceTree(root, strictCtx, applyAmmo)
+        if not (root and root.Parent) then return end
+        local function processInst(inst)
+            local okA, attrs = pcall(inst.GetAttributes, inst)
+            if okA and type(attrs) == "table" then
+                for attrName, attrVal in pairs(attrs) do
+                    local kl = tostring(attrName):lower()
+                    if applyAmmo and Config.GunInfAmmo and AMMO_KEY_SET[kl] and type(attrVal) == "number" then
+                        local av = AmmoAttrVault[inst]
+                        if not av then av = {}; AmmoAttrVault[inst] = av end
+                        if av[attrName] == nil then av[attrName] = attrVal end
+                        if attrVal ~= 99999 then
+                            pcall(inst.SetAttribute, inst, attrName, 99999)
+                        end
+                    else
+                        local cat, mode = classifyModKey(kl, strictCtx)
+                        if cat then
+                            local av = AttrVault[inst]
+                            local savedOrig = (av and av[attrName] and av[attrName].orig ~= nil) and av[attrName].orig or attrVal
+                            local newVal = computeModdedValue(cat, mode, savedOrig)
+                            if newVal ~= nil and newVal ~= "__RECURSE__" and attrVal ~= newVal then
+                                if not av then av = {}; AttrVault[inst] = av end
+                                if not av[attrName] then av[attrName] = {cat = cat, orig = attrVal} end
+                                pcall(inst.SetAttribute, inst, attrName, newVal)
+                            end
+                        end
+                    end
+                end
+            end
+            if inst:IsA("IntValue") or inst:IsA("NumberValue") or inst:IsA("BoolValue") or inst:IsA("Vector3Value") then
+                local kl = inst.Name:lower()
+                if applyAmmo and Config.GunInfAmmo and AMMO_KEY_SET[kl] and (inst:IsA("IntValue") or inst:IsA("NumberValue")) then
+                    if AmmoValueVault[inst] == nil then
+                        AmmoValueVault[inst] = inst.Value
+                    end
+                    if inst.Value ~= 99999 then
+                        pcall(function() inst.Value = 99999 end)
+                    end
+                else
+                    local cat, mode = classifyModKey(kl, strictCtx)
+                    if cat then
+                        local rec = ValueVault[inst]
+                        local savedOrig = (rec and rec.orig ~= nil) and rec.orig or inst.Value
+                        local newVal = computeModdedValue(cat, mode, savedOrig)
+                        if newVal ~= nil and newVal ~= "__RECURSE__" then
+                            local okType = (inst:IsA("BoolValue") and type(newVal) == "boolean")
+                                or ((inst:IsA("IntValue") or inst:IsA("NumberValue")) and type(newVal) == "number")
+                                or (inst:IsA("Vector3Value") and typeof(newVal) == "Vector3")
+                            if okType and inst.Value ~= newVal then
+                                if not rec then
+                                    ValueVault[inst] = {cat = cat, orig = savedOrig}
+                                end
+                                pcall(function() inst.Value = inst:IsA("IntValue") and M.floor(newVal + 0.5) or newVal end)
+                            end
+                        end
+                    end
+                end
+            elseif inst:IsA("ModuleScript") and isWeaponConfigModuleName(inst) then
+                ScannedModules[inst] = true
+                local okR, tbl = pcall(require, inst)
+                if okR and type(tbl) == "table" and isSafeTable(tbl) then
+                    if not WeaponTablesSet[tbl] then
+                        WeaponTablesSet[tbl] = true
+                        WeaponTablesList[#WeaponTablesList + 1] = tbl
+                    end
+                    patchTable(tbl, true, 0)
+                    if applyAmmo and Config.GunInfAmmo then
+                        for k, v in pairs(tbl) do
+                            if type(k) == "string" and AMMO_KEY_SET[k:lower()] and type(v) == "number" then
+                                local av = AmmoTableVault[tbl]
+                                if not av then av = {}; AmmoTableVault[tbl] = av end
+                                if av[k] == nil then av[k] = v end
+                                if v ~= 99999 then pcall(function() tbl[k] = 99999 end) end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        processInst(root)
+        for _, d in ipairs(root:GetDescendants()) do
+            processInst(d)
+        end
+    end
+
+    local function discoverRsWeaponModulesAsync()
+        if rsScanDone then return end
+        rsScanDone = true
+        task.spawn(function()
+            local list = ReplicatedStorage:GetDescendants()
+            for idx, inst in ipairs(list) do
+                if not Config.Active then break end
+                if inst:IsA("ModuleScript") and not ScannedModules[inst] and isWeaponConfigModuleName(inst) then
+                    ScannedModules[inst] = true
+                    local okR, tbl = pcall(require, inst)
+                    if okR and type(tbl) == "table" and isSafeTable(tbl) and not isChassisTable(tbl) then
+                        if not WeaponTablesSet[tbl] then
+                            WeaponTablesSet[tbl] = true
+                            WeaponTablesList[#WeaponTablesList + 1] = tbl
+                        end
+                        patchTable(tbl, true, 0)
+                    end
+                end
+                if idx % 200 == 0 then
+                    task.wait()
+                end
+            end
+        end)
+    end
+
+    local function discoverGcWeaponTablesAsync()
+        if type(getgc) ~= "function" then return end
+        local now = M.clock()
+        if (now - gcScanLastT) < 4.0 then return end
+        gcScanLastT = now
+        task.spawn(function()
+            local okGc, objs = pcall(getgc, true)
+            if not okGc or type(objs) ~= "table" then return end
+            local t0 = M.clock()
+            for i = 1, #objs do
+                if not Config.Active then break end
+                local v = objs[i]
+                if type(v) == "table" and not WeaponTablesSet[v] and isSafeTable(v) and not isChassisTable(v) then
+                    local hasCombatKey = 0
+                    for _, k in ipairs({"FireRate", "ShootRate", "RPM", "Spread", "MaxSpread", "MuzzleVelocity", "BulletSpeed", "ShellSpeed", "VRecoil", "Recoil", "BulletDrop", "MaxDistance", "ShellMaxDist"}) do
+                        if rawget(v, k) ~= nil then
+                            hasCombatKey += 1
+                            if hasCombatKey >= 2 then break end
+                        end
+                    end
+                    if hasCombatKey >= 2 then
+                        WeaponTablesSet[v] = true
+                        WeaponTablesList[#WeaponTablesList + 1] = v
+                        patchTable(v, true, 0)
+                    end
+                end
+                if i % 600 == 0 and (M.clock() - t0) > 0.002 then
+                    task.wait()
+                    t0 = M.clock()
+                end
+            end
+        end)
+    end
+
+    function GunMods.hasAnyMod()
+        return Config.GunFireRateEnabled or Config.GunBulletSpeedEnabled or Config.GunRangeEnabled
+            or Config.GunNoRecoil or Config.GunNoSpread or Config.GunNoDrop
+    end
+
+    function GunMods.stepAmmo()
+        if not (Config.Active and Config.GunInfAmmo) then return end
+        local char = Player.Character
+        if char then
+            for _, ch in ipairs(char:GetChildren()) do
+                if ch:IsA("Tool") then
+                    patchInstanceTree(ch, true, true)
+                end
+            end
+        end
+        local bp = Player:FindFirstChildOfClass("Backpack")
+        if bp then
+            for _, ch in ipairs(bp:GetChildren()) do
+                if ch:IsA("Tool") then
+                    patchInstanceTree(ch, true, true)
+                end
+            end
+        end
+        local myVeh = getLocalVehicleAndSeat()
+        if myVeh and myVeh.Parent then
+            patchInstanceTree(myVeh, true, true)
+        end
+        for tbl in pairs(AmmoTableVault) do
+            if isSafeTable(tbl) then
+                for k in pairs(AmmoTableVault[tbl]) do
+                    if type(rawget(tbl, k)) == "number" and rawget(tbl, k) ~= 99999 then
+                        pcall(function() tbl[k] = 99999 end)
+                    end
+                end
+            end
+        end
+    end
+
+    function GunMods.restoreAmmo()
+        for valObj, orig in pairs(AmmoValueVault) do
+            pcall(function()
+                if valObj and valObj.Parent then
+                    valObj.Value = orig
+                end
+            end)
+            AmmoValueVault[valObj] = nil
+        end
+        for inst, attrs in pairs(AmmoAttrVault) do
+            if inst and inst.Parent then
+                for attrName, orig in pairs(attrs) do
+                    pcall(inst.SetAttribute, inst, attrName, orig)
+                end
+            end
+            AmmoAttrVault[inst] = nil
+        end
+        for tbl, keys in pairs(AmmoTableVault) do
+            if isSafeTable(tbl) then
+                for k, orig in pairs(keys) do
+                    pcall(function() tbl[k] = orig end)
+                end
+            end
+            AmmoTableVault[tbl] = nil
+        end
+    end
+
+    function GunMods.restoreCategory(cat)
+        if cat == "ammo" then
+            GunMods.restoreAmmo()
+            return
+        end
+        for tbl, keys in pairs(TableVault) do
+            if isSafeTable(tbl) then
+                for k, rec in pairs(keys) do
+                    if rec.cat == cat then
+                        pcall(function() tbl[k] = rec.orig end)
+                        keys[k] = nil
+                    end
+                end
+            else
+                TableVault[tbl] = nil
+            end
+        end
+        for valObj, rec in pairs(ValueVault) do
+            if rec.cat == cat then
+                pcall(function()
+                    if valObj and valObj.Parent then
+                        valObj.Value = rec.orig
+                    end
+                end)
+                ValueVault[valObj] = nil
+            end
+        end
+        for inst, attrs in pairs(AttrVault) do
+            if inst and inst.Parent then
+                for attrName, rec in pairs(attrs) do
+                    if rec.cat == cat then
+                        pcall(inst.SetAttribute, inst, attrName, rec.orig)
+                        attrs[attrName] = nil
+                    end
+                end
+            else
+                AttrVault[inst] = nil
+            end
+        end
+    end
+
+    function GunMods.applyAll()
+        if not Config.Active then return end
+        local anyMod = GunMods.hasAnyMod()
+        if not anyMod and not Config.GunInfAmmo then return end
+        local char = Player.Character
+        if char then
+            for _, ch in ipairs(char:GetChildren()) do
+                if ch:IsA("Tool") then
+                    patchInstanceTree(ch, true, Config.GunInfAmmo)
+                end
+            end
+        end
+        local bp = Player:FindFirstChildOfClass("Backpack")
+        if bp then
+            for _, ch in ipairs(bp:GetChildren()) do
+                if ch:IsA("Tool") then
+                    patchInstanceTree(ch, true, Config.GunInfAmmo)
+                end
+            end
+        end
+        local myVeh = getLocalVehicleAndSeat()
+        if myVeh and myVeh.Parent then
+            patchInstanceTree(myVeh, true, Config.GunInfAmmo)
+        end
+        if anyMod then
+            for _, tbl in ipairs(WeaponTablesList) do
+                patchTable(tbl, true, 0)
+            end
+            discoverRsWeaponModulesAsync()
+            discoverGcWeaponTablesAsync()
+        end
+        if Config.GunInfAmmo then
+            GunMods.stepAmmo()
+        end
+    end
+
+    function GunMods.restoreAll()
+        for _, cat in ipairs({"firerate", "speed", "range", "recoil", "spread", "drop"}) do
+            GunMods.restoreCategory(cat)
+        end
+        GunMods.restoreAmmo()
+    end
+
+    function GunMods.clearWatchers()
+        for i = #watcherConns, 1, -1 do
+            pcall(function() watcherConns[i]:Disconnect() end)
+            watcherConns[i] = nil
+        end
+    end
+
+    function GunMods.initWatchers()
+        GunMods.clearWatchers()
+        local function watchBox(box)
+            if not box then return end
+            watcherConns[#watcherConns + 1] = Core.trackCombat(box.ChildAdded:Connect(function(ch)
+                if Config.Active and ch and (ch:IsA("Tool") or ch:IsA("Humanoid")) and (GunMods.hasAnyMod() or Config.GunInfAmmo) then
+                    task.defer(GunMods.applyAll)
+                end
+            end))
+        end
+        watchBox(Player.Character)
+        watchBox(Player:FindFirstChildOfClass("Backpack"))
+        watcherConns[#watcherConns + 1] = Core.trackCombat(Player.CharacterAdded:Connect(function(newChar)
+            watchBox(newChar)
+            task.defer(function()
+                watchBox(Player:FindFirstChildOfClass("Backpack"))
+                if Config.Active and (GunMods.hasAnyMod() or Config.GunInfAmmo) then
+                    GunMods.applyAll()
+                end
+            end)
+        end))
+        local lastAmmoTick, lastVehSeen = 0, nil
+        watcherConns[#watcherConns + 1] = Core.trackCombat(RunService.Heartbeat:Connect(function()
+            if not Config.Active then return end
+            local hasAny = GunMods.hasAnyMod()
+            if not (hasAny or Config.GunInfAmmo) then return end
+            local now = M.clock()
+            if (now - lastAmmoTick) >= 0.25 then
+                lastAmmoTick = now
+                local curVeh = getLocalVehicleAndSeat()
+                if curVeh ~= lastVehSeen then
+                    lastVehSeen = curVeh
+                    if curVeh then
+                        task.defer(GunMods.applyAll)
+                    end
+                end
+                if Config.GunInfAmmo then
+                    GunMods.stepAmmo()
+                end
+            end
+        end))
+    end
 end
 
 local rp = RaycastParams.new()
@@ -2794,6 +3664,23 @@ local function evaluateEnemyExposure(origin, aimPart, targetChar, entry, allowMa
     end
     local unitDir = dirVec / dist
 
+    if #ActiveShieldParts > 0 then
+        local validShields = {}
+        for i = 1, #ActiveShieldParts do
+            local sp = ActiveShieldParts[i]
+            if sp and sp.Parent and sp:IsDescendantOf(workspace) and sp.Transparency < 0.98 and isWorldShieldDomePart(sp) then
+                validShields[#validShields + 1] = sp
+            end
+        end
+        if #validShields > 0 then
+            shieldRp.FilterDescendantsInstances = validShields
+            local sHit = raycastInfinite(origin, targetPos, shieldRp)
+            if sHit and isWorldShieldDomePart(sHit.Instance) and (not targetChar or not sHit.Instance:IsDescendantOf(targetChar)) then
+                return false, nil, nil, nil
+            end
+        end
+    end
+
     local hum = entry and entry.hum
     local seat = hum and hum.SeatPart
     local enemyVeh = nil
@@ -2836,6 +3723,10 @@ local function evaluateEnemyExposure(origin, aimPart, targetChar, entry, allowMa
                 local hit = raycastInfinite(curOrigin, targetPos, rp)
                 if not hit or (targetChar and hit.Instance:IsDescendantOf(targetChar)) then
                     return true, aimPart, "HEAD", enemyVeh
+                end
+                if isWorldShieldDomePart(hit.Instance) then
+                    registerShieldCandidate(hit.Instance)
+                    return false, nil, nil, nil
                 end
                 local inVeh = isHitOnSeatedVehicle(hit.Instance, targetChar, enemyVeh)
                 if isWindowOrPassPart(hit.Instance, inVeh) then
@@ -2886,6 +3777,10 @@ local function evaluateEnemyExposure(origin, aimPart, targetChar, entry, allowMa
         local hit = raycastInfinite(curOrigin, targetPos, rp)
         if not hit or (targetChar and hit.Instance:IsDescendantOf(targetChar)) then
             return true, aimPart, "HEAD", nil
+        end
+        if isWorldShieldDomePart(hit.Instance) then
+            registerShieldCandidate(hit.Instance)
+            return false, nil, nil, nil
         end
         if isWindowOrPassPart(hit.Instance, false) then
             curOrigin = hit.Position + unitDir * 0.12
@@ -2989,6 +3884,10 @@ local function getTarget(origin, forceFresh)
 
         local hum = entry.hum
         if hum and hum.Health <= 0 then continue end
+        if isPlayerShielded(plr, char, hum) then
+            entry.ff = true
+            continue
+        end
 
         local aimPart = (entry.head and entry.head.Parent) and entry.head or char:FindFirstChild("Head")
         if not aimPart then
@@ -3494,7 +4393,11 @@ local function isLikelyWeaponRay(origin, direction)
         return false, 0
     end
     local len = direction.Magnitude
-    if len < 25 then
+    if len < 6 then
+        return false, len
+    end
+    local armed, _, myVeh = isLocalArmedOrSeated()
+    if not armed then
         return false, len
     end
     local cam = workspace.CurrentCamera
@@ -3505,19 +4408,33 @@ local function isLikelyWeaponRay(origin, direction)
     local camLook = cam.CFrame.LookVector
     local myEntry = PlayerCache[Player]
     local myRoot = myEntry and (myEntry.root or myEntry.head)
-    local nearCam = (origin - camPos).Magnitude <= 65
-    local nearChar = myRoot and (origin - myRoot.Position).Magnitude <= 95
-    if not (nearCam or nearChar) then
-        return false, len
+    local myHead = myEntry and myEntry.head
+    local nearCam = (origin - camPos).Magnitude <= 180
+    local nearChar = myRoot and (origin - myRoot.Position).Magnitude <= 180
+    local nearVeh = false
+    if myVeh and myVeh.Parent then
+        local okV, vCF = pcall(myVeh.GetPivot, myVeh)
+        if okV and vCF and (origin - vCF.Position).Magnitude <= 220 then
+            nearVeh = true
+        end
     end
     local unit = direction / len
-    if unit:Dot(camLook) < -0.15 then
+    if not (nearCam or nearChar or nearVeh) then
+        local toOrig = origin - camPos
+        local alongDist = toOrig.Magnitude
+        if not (alongDist <= 2500 and len >= 6 and len <= 160 and alongDist > 0.1 and (toOrig / alongDist):Dot(camLook) > 0.45 and unit:Dot(camLook) > 0.35) then
+            return false, len
+        end
+    end
+    if myHead and len < 25 and M.abs(len - (camPos - myHead.Position).Magnitude) <= 1.5 then
         return false, len
     end
-    if myRoot and M.abs(len - (camPos - myRoot.Position).Magnitude) <= 2.5 then
+    if len < 35 and unit:Dot(camLook) < 0.30 then
+        return false, len
+    elseif unit:Dot(camLook) < (myVeh and -0.50 or -0.25) then
         return false, len
     end
-    if unit.Y < -0.92 and len < 60 then
+    if len < 40 and unit.Y < -0.75 and unit:Dot(camLook) < 0.55 then
         return false, len
     end
     return true, len
@@ -3525,119 +4442,218 @@ end
 
 local TrackedUnivWfData = setmetatable({}, {__mode = "k"})
 local pendingUnivWfShot = nil
+local inUnivRayHook = false
+
+local SHOOT_REMOTE_INC_KW = {
+    "fire", "shoot", "bullet", "shot", "gun", "weapon", "hit", "projectile",
+    "turret", "cannon", "rocket", "missile", "sniper", "inflict", "laser", "plasma",
+}
+local SHOOT_REMOTE_EXC_KW = {
+    "equip", "unequip", "reload", "ammo", "buy", "purchase", "tycoon", "build",
+    "spawn", "seat", "drive", "engine", "steer", "sound", "sfx", "anim", "stance",
+    "sprint", "crouch", "tilt", "look", "cam", "ui", "shop", "skin", "crate",
+    "rebirth", "claim", "collect", "chat", "log", "effect", "vfx", "drop",
+    "inspect", "Scope", "ads", "aiming", "toggle",
+}
+
+local function isLikelyShootRemoteName(rName)
+    if type(rName) ~= "string" or rName == "" then return false end
+    local rl = rName:lower()
+    if rl == "serverbullet" or rl == "firerocket" or rl == "replicatebullet" then
+        return true
+    end
+    for _, ex in ipairs(SHOOT_REMOTE_EXC_KW) do
+        if rl:find(ex:lower(), 1, true) then
+            return false
+        end
+    end
+    for _, inc in ipairs(SHOOT_REMOTE_INC_KW) do
+        if rl:find(inc, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+local function patchPlainHitTable(tbl, myRefPos, camPos, camLook, aimPos, cPart)
+    if type(tbl) ~= "table" then return tbl, false end
+    if getrawmetatable then
+        local okM, mt = pcall(getrawmetatable, tbl)
+        if okM and mt ~= nil then return tbl, false end
+    end
+    local copy = {}
+    local changed = false
+    for k, v in pairs(tbl) do
+        copy[k] = v
+        if type(k) == "string" then
+            local kl = k:lower()
+            if (kl == "hitpart" or kl == "targetpart" or kl == "hit" or kl == "instance" or kl == "part") and typeof(v) == "Instance" and v:IsA("BasePart") then
+                local ch = Player.Character
+                if not (ch and v:IsDescendantOf(ch)) then
+                    copy[k] = cPart
+                    changed = true
+                end
+            elseif (kl == "hitposition" or kl == "hitpos" or kl == "targetpos" or kl == "endpos") and typeof(v) == "Vector3" then
+                copy[k] = aimPos
+                changed = true
+            elseif (kl == "direction" or kl == "dir" or kl == "lookvector") and typeof(v) == "Vector3" and v.Magnitude > 0.001 then
+                local baseOrig = (typeof(tbl.Origin) == "Vector3" and tbl.Origin) or (typeof(tbl.origin) == "Vector3" and tbl.origin) or myRefPos
+                local d = aimPos - baseOrig
+                if d.Magnitude > 0.001 then
+                    copy[k] = d.Unit * v.Magnitude
+                    changed = true
+                end
+            end
+        end
+    end
+    return changed and copy or tbl, changed
+end
 
 local function planUniversalNamecall(self, method, ...)
-    if method == "Raycast" and self == workspace then
+    if not Config.Active then
+        return 0
+    end
+    local silentOn = (Env.sneeky_silent_aim == true)
+    local effRange = GunMods.getEffRange and GunMods.getEffRange() or nil
+
+    if method == "Raycast" and rawequal(self, workspace) then
+        if inUnivRayHook then return 0 end
         local arg1, arg2, arg3 = ...
         local okRay, origLen = isLikelyWeaponRay(arg1, arg2)
-        if not okRay then return nil end
-        local getter = Env.__YUI_SILENT_GET_TARGET
-        if not getter then return nil end
-        local cPart, _, cChar, cPlr, cMode, cVeh = getter(arg1, true)
-        if not (cPart and cPart.Parent) then return nil end
-        if not cPart.CanQuery then pcall(function() cPart.CanQuery = true end) end
+        if not okRay then return 0 end
+        if silentOn then
+            local getter = Env.__YUI_SILENT_GET_TARGET
+            if getter then
+                local cPart, _, cChar, cPlr, cMode, cVeh = getter(arg1, true)
+                if cPart and cPart.Parent then
+                    if not cPart.CanQuery then pcall(function() cPart.CanQuery = true end) end
+                    local targetEntry = cPlr and PlayerCache[cPlr] or nil
+                    local aimPos = getPredictedPartPos(cPart, targetEntry, lastCombatDt)
+                    local delta = aimPos - arg1
+                    local dist = delta.Magnitude
+                    if dist >= 0.001 then
+                        local unit = delta / dist
+                        if cMode == "HEAD" or cMode == "VEHICLE" then
+                            local filtInst = (cMode == "VEHICLE") and ((cChar and cVeh and cChar:IsDescendantOf(cVeh)) and cPart or (cVeh or cPart)) or cPart
+                            local incParams = RaycastParams.new()
+                            incParams.FilterType = Enum.RaycastFilterType.Include
+                            incParams.FilterDescendantsInstances = {filtInst}
+                            incParams.IgnoreWater = true
+                            incParams.RespectCanCollide = false
 
-        local targetEntry = cPlr and PlayerCache[cPlr] or nil
-        local aimPos = getPredictedPartPos(cPart, targetEntry, lastCombatDt)
-        local delta = aimPos - arg1
-        local dist = delta.Magnitude
-        if dist < 0.001 then return nil end
-        local unit = delta / dist
-
-        if cMode == "HEAD" or cMode == "VEHICLE" then
-            local filtInst = (cMode == "VEHICLE") and ((cChar and cVeh and cChar:IsDescendantOf(cVeh)) and cPart or (cVeh or cPart)) or cPart
-            local incParams = RaycastParams.new()
-            incParams.FilterType = Enum.RaycastFilterType.Include
-            incParams.FilterDescendantsInstances = {filtInst}
-            incParams.IgnoreWater = true
-            incParams.RespectCanCollide = false
-
-            local effOrigin, effDir
-            if dist > 14000 then
-                effOrigin = aimPos - unit * 250
-                effDir = unit * 500
-            else
-                effOrigin = arg1
-                effDir = unit * M.clamp(M.max(origLen, dist + 150), 100, 14800)
+                            local effOrigin, effDir
+                            if dist > 14000 then
+                                effOrigin = aimPos - unit * 250
+                                effDir = unit * 500
+                            else
+                                effOrigin = arg1
+                                effDir = unit * M.clamp(M.max(origLen, dist + 150, effRange or 0), 100, 14800)
+                            end
+                            return 2, effOrigin, effDir, incParams
+                        else
+                            local effDir = unit * M.min(14800, M.max(origLen, dist + 50, effRange or 0))
+                            if arg3 ~= nil then
+                                return 2, arg1, effDir, arg3
+                            end
+                            return 1, arg1, effDir
+                        end
+                    end
+                end
             end
-            return "CALL_3", effOrigin, effDir, incParams
-        else
-            local effDir = unit * M.min(14800, M.max(origLen, dist + 50))
-            if arg3 ~= nil then
-                return "CALL_3", arg1, effDir, arg3
-            end
-            return "CALL_2", arg1, effDir
         end
+        if effRange and typeof(arg2) == "Vector3" and origLen > 0.001 then
+            local targetLen = M.clamp(M.max(origLen, effRange), origLen, 14800)
+            if targetLen > origLen then
+                local effDir = (arg2 / origLen) * targetLen
+                if arg3 ~= nil then
+                    return 2, arg1, effDir, arg3
+                end
+                return 1, arg1, effDir
+            end
+        end
+        return 0
 
-    elseif (method == "FindPartOnRay" or method == "FindPartOnRayWithIgnoreList" or method == "FindPartOnRayWithWhitelist") and self == workspace then
+    elseif (method == "FindPartOnRay" or method == "FindPartOnRayWithIgnoreList" or method == "FindPartOnRayWithWhitelist") and rawequal(self, workspace) then
+        if inUnivRayHook then return 0 end
         local nArgs = select("#", ...)
         local args = { ... }
         local arg1 = args[1]
-        if typeof(arg1) ~= "Ray" then return nil end
+        if typeof(arg1) ~= "Ray" then return 0 end
         local okRay, origLen = isLikelyWeaponRay(arg1.Origin, arg1.Direction)
-        if not okRay then return nil end
-        local getter = Env.__YUI_SILENT_GET_TARGET
-        if not getter then return nil end
-        local cPart, _, cChar, cPlr, cMode, cVeh = getter(arg1.Origin, true)
-        if not (cPart and cPart.Parent) then return nil end
-        if not cPart.CanQuery then pcall(function() cPart.CanQuery = true end) end
+        if not okRay then return 0 end
+        if silentOn then
+            local getter = Env.__YUI_SILENT_GET_TARGET
+            if getter then
+                local cPart, _, cChar, cPlr, cMode, cVeh = getter(arg1.Origin, true)
+                if cPart and cPart.Parent then
+                    if not cPart.CanQuery then pcall(function() cPart.CanQuery = true end) end
+                    local targetEntry = cPlr and PlayerCache[cPlr] or nil
+                    local aimPos = getPredictedPartPos(cPart, targetEntry, lastCombatDt)
+                    local delta = aimPos - arg1.Origin
+                    local dist = delta.Magnitude
+                    if dist >= 0.001 then
+                        local unit = delta / dist
+                        local effOrigin = (dist > 4500) and (aimPos - unit * 200) or arg1.Origin
+                        local segLen = (dist > 4500) and 400 or M.clamp(M.max(origLen, dist + 100, effRange or 0), 100, 4950)
 
-        local targetEntry = cPlr and PlayerCache[cPlr] or nil
-        local aimPos = getPredictedPartPos(cPart, targetEntry, lastCombatDt)
-        local delta = aimPos - arg1.Origin
-        local dist = delta.Magnitude
-        if dist < 0.001 then return nil end
-        local unit = delta / dist
-        local effOrigin = (dist > 4500) and (aimPos - unit * 200) or arg1.Origin
-        local segLen = (dist > 4500) and 400 or M.clamp(M.max(origLen, dist + 100), 100, 4950)
-
-        if method == "FindPartOnRayWithWhitelist" then
-            local hasTarget = false
-            local wl = args[2]
-            if type(wl) == "table" then
-                for _, item in ipairs(wl) do
-                    if typeof(item) == "Instance" and (item == cPart or cPart:IsDescendantOf(item) or (cVeh and (item == cVeh or cVeh:IsDescendantOf(item)))) then
-                        hasTarget = true
-                        break
+                        if method == "FindPartOnRayWithWhitelist" then
+                            local hasTarget = false
+                            local wl = args[2]
+                            if type(wl) == "table" then
+                                for _, item in ipairs(wl) do
+                                    if typeof(item) == "Instance" and (item == cPart or cPart:IsDescendantOf(item) or (cVeh and (item == cVeh or cVeh:IsDescendantOf(item)))) then
+                                        hasTarget = true
+                                        break
+                                    end
+                                end
+                            end
+                            if not hasTarget and (Env.sneeky_wallbang or cMode == "HEAD") then
+                                return 5, {nil, aimPos, Vector3.yAxis, Enum.Material.Air}, 4
+                            end
+                            args[1] = Ray.new(effOrigin, unit * segLen)
+                            return 3, args, nArgs
+                        else
+                            if cMode == "HEAD" or cMode == "VEHICLE" then
+                                local filtInst = (cMode == "VEHICLE") and ((cChar and cVeh and cChar:IsDescendantOf(cVeh)) and cPart or (cVeh or cPart)) or cPart
+                                local hitP, hitPos, hitNorm, hitMat = workspace:FindPartOnRayWithWhitelist(Ray.new(effOrigin, unit * segLen), {filtInst}, true)
+                                if hitP then
+                                    return 5, {hitP, hitPos, hitNorm, hitMat}, 4
+                                end
+                            end
+                            args[1] = Ray.new(arg1.Origin, unit * M.min(4950, M.max(origLen, dist + 50, effRange or 0)))
+                            return 3, args, nArgs
+                        end
                     end
                 end
             end
-            if not hasTarget and (Env.sneeky_wallbang or cMode == "HEAD") then
-                return "RET_PACK", {nil, aimPos, Vector3.yAxis, Enum.Material.Air}, 4
-            end
-            args[1] = Ray.new(effOrigin, unit * segLen)
-            return "CALL_PACK", args, nArgs
-        else
-            if cMode == "HEAD" or cMode == "VEHICLE" then
-                local filtInst = (cMode == "VEHICLE") and ((cChar and cVeh and cChar:IsDescendantOf(cVeh)) and cPart or (cVeh or cPart)) or cPart
-                local hitP, hitPos, hitNorm, hitMat = workspace:FindPartOnRayWithWhitelist(Ray.new(effOrigin, unit * segLen), {filtInst}, true)
-                if hitP then
-                    return "RET_PACK", {hitP, hitPos, hitNorm, hitMat}, 4
-                end
-            end
-            args[1] = Ray.new(arg1.Origin, unit * M.min(4950, M.max(origLen, dist + 50)))
-            return "CALL_PACK", args, nArgs
         end
+        if effRange and origLen > 0.001 then
+            local targetLen = M.clamp(M.max(origLen, effRange), origLen, 4950)
+            if targetLen > origLen then
+                args[1] = Ray.new(arg1.Origin, (arg1.Direction / origLen) * targetLen)
+                return 3, args, nArgs
+            end
+        end
+        return 0
 
-    elseif method == "ViewportPointToRay" or method == "ScreenPointToRay" then
+    elseif (method == "ViewportPointToRay" or method == "ScreenPointToRay") and silentOn then
         local cam = workspace.CurrentCamera
-        if cam and self == cam and VehicleAimState.active then
+        if cam and rawequal(self, cam) and VehicleAimState.active then
             local x, y = ...
-            if type(x) == "number" and type(y) == "number" and not isPointOverHubWindow(x, y) then
-                local center = getAimScreenCenter(cam)
-                local dx, dy = x - center.X, y - center.Y
-                if (dx * dx + dy * dy) <= 4900 then
-                    local camPos = cam.CFrame.Position
-                    local d = VehicleAimState.aimPos - camPos
-                    if d.Magnitude > 0.001 then
-                        return "RET_1", Ray.new(camPos, d.Unit)
-                    end
+            if type(x) == "number" and type(y) == "number" and not isPointOverHubWindow(x, y) and isNearCenterOrCursor(cam, x, y) then
+                local camPos = cam.CFrame.Position
+                local d = VehicleAimState.aimPos - camPos
+                if d.Magnitude > 0.001 then
+                    return 4, Ray.new(camPos, d.Unit)
                 end
             end
         end
 
-    elseif (method == "FireServer" or method == "InvokeServer") and typeof(self) == "Instance" then
-        if self.Name == "ServerBullet" then
+    elseif (method == "FireServer" or method == "InvokeServer") and silentOn and typeof(self) == "Instance" then
+        local rName = getSafeInstName(self)
+        if not rName then return 0 end
+        local cam = workspace.CurrentCamera
+        if rName == "ServerBullet" then
             local pend = pendingUnivWfShot
             if pend and (M.clock() - pend.t) < 0.08 then
                 local nArgs = select("#", ...)
@@ -3645,18 +4661,22 @@ local function planUniversalNamecall(self, method, ...)
                 if typeof(args[1]) == "Vector3" and (args[1] - pend.origin).Magnitude < 8 then
                     args[2] = pend.dir
                     pendingUnivWfShot = nil
-                    return "CALL_PACK", args, nArgs
+                    return 3, args, nArgs
                 end
             end
-        elseif self.Name == "FireRocket" then
+        elseif rName == "FireRocket" then
             local nArgs = select("#", ...)
             local args = { ... }
-            local cam = workspace.CurrentCamera
+            local myEntry = PlayerCache[Player]
+            local myRoot = myEntry and (myEntry.root or myEntry.head)
+            local myRefPos = (myRoot and myRoot.Position) or (cam and cam.CFrame.Position) or VehicleAimState.origin
             local launchOrigin = (cam and cam.CFrame.Position) or VehicleAimState.origin
             if typeof(args[4]) == "Vector3" then
                 launchOrigin = args[4]
             elseif typeof(args[4]) == "CFrame" then
                 launchOrigin = args[4].Position
+            elseif typeof(args[1]) == "Vector3" and myRefPos and (args[1] - myRefPos).Magnitude <= 45 then
+                launchOrigin = args[1]
             elseif VehicleAimState.origin ~= Vector3.zero then
                 launchOrigin = VehicleAimState.origin
             end
@@ -3665,21 +4685,104 @@ local function planUniversalNamecall(self, method, ...)
                 local cPart, _, _, cPlr, cMode = getter(launchOrigin, true)
                 if cPart and cPart.Parent and cMode ~= "HEAD_BLOCKED" and cMode ~= "VEHICLE_BLOCKED" then
                     local entry = cPlr and PlayerCache[cPlr] or nil
-                    local aimDir, aimWorldPt = solveBallisticIntercept(launchOrigin, cPart, entry, 600, Vector3.new(0, -workspace.Gravity * 0.25, 0))
+                    local effSpeed = (GunMods.getEffSpeed and GunMods.getEffSpeed()) or 600
+                    local grav = Config.GunNoDrop and Vector3.zero or Vector3.new(0, -workspace.Gravity * 0.25, 0)
+                    local aimDir, aimWorldPt = solveBallisticIntercept(launchOrigin, cPart, entry, effSpeed, grav)
                     if typeof(args[1]) == "Vector3" then
-                        if args[1].Magnitude > 2.5 then
+                        if args[1].Magnitude >= 0.5 and args[1].Magnitude <= 1.5 and myRefPos and (args[1] - myRefPos).Magnitude > 25 then
+                            args[1] = aimDir * args[1].Magnitude
+                        elseif args[1].Magnitude > 2.5 and myRefPos and (args[1] - myRefPos).Magnitude > 45 then
                             args[1] = aimWorldPt
-                        else
-                            args[1] = aimDir * ((args[1].Magnitude > 0.01) and args[1].Magnitude or 1)
+                        elseif typeof(args[2]) == "Vector3" then
+                            if args[2].Magnitude >= 0.5 and args[2].Magnitude <= 1.5 then
+                                args[2] = aimDir * args[2].Magnitude
+                            elseif args[2].Magnitude > 2.5 and (args[2] - myRefPos).Magnitude > 45 then
+                                args[2] = aimWorldPt
+                            end
+                        end
+                    elseif typeof(args[2]) == "Vector3" then
+                        if args[2].Magnitude >= 0.5 and args[2].Magnitude <= 1.5 then
+                            args[2] = aimDir * args[2].Magnitude
+                        elseif args[2].Magnitude > 2.5 and myRefPos and (args[2] - myRefPos).Magnitude > 45 then
+                            args[2] = aimWorldPt
                         end
                     end
-                    return "CALL_PACK", args, nArgs
+                    return 3, args, nArgs
+                end
+            end
+        elseif method == "FireServer" and isLikelyShootRemoteName(rName) and cam then
+            local armed, _, myVeh = isLocalArmedOrSeated()
+            if armed then
+                local myEntry = PlayerCache[Player]
+                local myRoot = myEntry and (myEntry.root or myEntry.head)
+                local camPos = cam.CFrame.Position
+                local camLook = cam.CFrame.LookVector
+                local myRefPos = (myRoot and myRoot.Position) or camPos
+                local nArgs = select("#", ...)
+                if nArgs >= 1 and nArgs <= 12 then
+                    local args = { ... }
+                    local launchOrigin = camPos
+                    for i = 1, nArgs do
+                        local a = args[i]
+                        if typeof(a) == "Vector3" and (a - myRefPos).Magnitude <= 40 then
+                            launchOrigin = a
+                            break
+                        elseif typeof(a) == "Ray" and (a.Origin - myRefPos).Magnitude <= 60 then
+                            launchOrigin = a.Origin
+                            break
+                        end
+                    end
+                    local getter = Env.__YUI_SILENT_GET_TARGET
+                    local cPart, _, _, cPlr, cMode = getter and getter(launchOrigin, true)
+                    if cPart and cPart.Parent and cMode ~= "HEAD_BLOCKED" and cMode ~= "VEHICLE_BLOCKED" then
+                        local entry = cPlr and PlayerCache[cPlr] or nil
+                        local aimPos = getPredictedPartPos(cPart, entry, lastCombatDt)
+                        local d = aimPos - launchOrigin
+                        local aimDir = (d.Magnitude > 0.001) and d.Unit or camLook
+                        local changed = false
+                        local localChar = Player.Character
+                        for i = 1, nArgs do
+                            local a = args[i]
+                            local t = typeof(a)
+                            if t == "Vector3" then
+                                local mag = a.Magnitude
+                                if mag >= 0.85 and mag <= 1.15 and (a - myRefPos).Magnitude > 25 and a.Unit:Dot(camLook) > 0.20 then
+                                    args[i] = aimDir * mag
+                                    changed = true
+                                elseif mag > 2.5 and (a - myRefPos).Magnitude > 40 and (a - camPos).Unit:Dot(camLook) > 0.35 then
+                                    args[i] = aimPos
+                                    changed = true
+                                end
+                            elseif t == "Ray" and (a.Origin - myRefPos).Magnitude <= 80 then
+                                local rd = aimPos - a.Origin
+                                if rd.Magnitude > 0.001 then
+                                    args[i] = Ray.new(a.Origin, rd.Unit * M.max(a.Direction.Magnitude, 1))
+                                    changed = true
+                                end
+                            elseif t == "Instance" and a:IsA("BasePart") then
+                                local ownPart = (localChar and a:IsDescendantOf(localChar)) or (myVeh and a:IsDescendantOf(myVeh))
+                                if not ownPart then
+                                    args[i] = cPart
+                                    changed = true
+                                end
+                            elseif t == "table" then
+                                local patchedTbl, didTbl = patchPlainHitTable(a, launchOrigin, camPos, camLook, aimPos, cPart)
+                                if didTbl then
+                                    args[i] = patchedTbl
+                                    changed = true
+                                end
+                            end
+                        end
+                        if changed then
+                            return 3, args, nArgs
+                        end
+                    end
                 end
             end
         end
     end
 
-    return nil
+    return 0
 end
 
 local function setupUniversalCombatHooks()
@@ -3687,55 +4790,65 @@ local function setupUniversalCombatHooks()
     pcall(function() localMouse = Player:GetMouse() end)
 
     local inUnivNc = false
-    Env.__YUI_UNIV_NAMECALL_HANDLER = function(oldNc, self, ...)
-        if inUnivNc or checkcaller() or not (Config.Active and Env.sneeky_silent_aim) then
-            return oldNc(self, ...)
-        end
-        local method = getnamecallmethod and getnamecallmethod() or ""
+    Env.__YUI_UNIV_NC_PLANNER = function(self, method, ...)
+        if inUnivNc then return 0 end
         inUnivNc = true
-        local okPlan, action, r1, r2, r3 = pcall(planUniversalNamecall, self, method, ...)
+        local ok, act, r1, r2, r3 = pcall(planUniversalNamecall, self, method, ...)
         inUnivNc = false
-        if okPlan then
-            if action == "CALL_2" then
-                return oldNc(self, r1, r2)
-            elseif action == "CALL_3" then
-                return oldNc(self, r1, r2, r3)
-            elseif action == "CALL_PACK" then
-                return oldNc(self, table.unpack(r1, 1, r2))
-            elseif action == "RET_1" then
-                return r1
-            elseif action == "RET_PACK" then
-                return table.unpack(r1, 1, r2)
-            end
+        if ok then
+            return act, r1, r2, r3
         end
-        return oldNc(self, ...)
+        return 0
     end
 
-    Env.__YUI_UNIV_INDEX_HANDLER = function(oldIdx, self, k)
-        if checkcaller() then
-            return oldIdx(self, k)
+    local inIdx = false
+    Env.__YUI_UNIV_INDEX_PLANNER = function(self, k)
+        if inIdx or not (Config.Active and Env.sneeky_silent_aim) then
+            return false, false, nil
         end
         local st = VehicleAimState
-        if st.active and (k == "Hit" or k == "Target" or k == "UnitRay") then
+        if not st.active then
+            return false, false, nil
+        end
+        inIdx = true
+        local ok, matched, val = pcall(function()
+            local tp = st.targetPart
+            if not (tp and tp.Parent) then
+                return false, nil
+            end
             if not localMouse then
                 pcall(function() localMouse = Player:GetMouse() end)
             end
-            if self == localMouse and st.targetPart and st.targetPart.Parent then
-                if k == "Target" then
-                    return st.targetPart
-                end
-                local cam = workspace.CurrentCamera
-                local camPos = (cam and cam.CFrame.Position) or st.origin
-                local delta = st.aimPos - camPos
-                local unit = (delta.Magnitude > 0.001) and delta.Unit or Vector3.new(0, 0, -1)
-                if k == "Hit" then
-                    return CFrame.lookAt(st.aimPos - unit, st.aimPos)
-                elseif k == "UnitRay" then
-                    return Ray.new(camPos, unit)
-                end
+            local isMouse = (localMouse and rawequal(self, localMouse))
+            if not isMouse and typeof(self) == "Instance" then
+                isMouse = self:IsA("Mouse")
             end
-        end
-        return oldIdx(self, k)
+            if not isMouse then
+                return false, nil
+            end
+            if UIS:GetFocusedTextBox() then
+                return false, nil
+            end
+            local mPos = UIS:GetMouseLocation()
+            if isPointOverHubWindow(mPos.X, mPos.Y) then
+                return false, nil
+            end
+            if k == "Target" then
+                return true, tp
+            end
+            local cam = workspace.CurrentCamera
+            local camPos = (cam and cam.CFrame.Position) or st.origin
+            local delta = st.aimPos - camPos
+            local unit = (delta.Magnitude > 0.001) and delta.Unit or Vector3.new(0, 0, -1)
+            if k == "Hit" then
+                return true, CFrame.lookAt(st.aimPos - unit, st.aimPos)
+            elseif k == "UnitRay" then
+                return true, Ray.new(camPos, unit)
+            end
+            return false, nil
+        end)
+        inIdx = false
+        return ok, matched, val
     end
 
     local inAcHandler = false
@@ -3745,9 +4858,13 @@ local function setupUniversalCombatHooks()
         end
         inAcHandler = true
 
+        local effSpeed = GunMods.getEffSpeed and GunMods.getEffSpeed() or nil
+        local effRange = GunMods.getEffRange and GunMods.getEffRange() or nil
+        local noDrop = Config.Active and Config.GunNoDrop
+
         local getter = Env.__YUI_SILENT_GET_TARGET
         local okG, c, _, cChar, cPlr, cMode, cVeh = false, nil, nil, nil, nil, nil, nil
-        if getter then
+        if Config.Active and Env.sneeky_silent_aim and getter then
             okG, c, _, cChar, cPlr, cMode, cVeh = pcall(getter, origin, true)
             if not okG then c = nil end
         end
@@ -3764,8 +4881,9 @@ local function setupUniversalCombatHooks()
             local dist = dirVec.Magnitude
             local unitDir = dist > 0.001 and (dirVec / dist) or (typeof(direction) == "Vector3" and direction.Magnitude > 0.001 and direction.Unit or Vector3.new(0, 0, -1))
             local stepDist = (dist <= 14000) and M.clamp(dist + 250, 500, 14500) or 14000
-            local castDir = unitDir * 1e6
-            local initVel = unitDir * (stepDist / estDt)
+            local castDir = unitDir * (effRange and M.max(effRange, 1e6) or 1e6)
+            local calcVel = (effSpeed and effSpeed < 50000) and M.max(effSpeed, stepDist / estDt) or (stepDist / estDt)
+            local initVel = (type(velocity) == "number") and calcVel or (unitDir * calcVel)
 
             local useWhitelist = (cMode == "HEAD" or cMode == "VEHICLE")
             local targetParams, pierceFn = nil, nil
@@ -3863,22 +4981,73 @@ local function setupUniversalCombatHooks()
             return oldFn(caster, origin, castDir, initVel, castDataPacket, ...)
         end
 
+        if Config.Active and (effSpeed or effRange or noDrop) then
+            local modDir = direction
+            local modVel = velocity
+            if effRange and typeof(direction) == "Vector3" then
+                local unit = direction.Magnitude > 0.001 and direction.Unit or Vector3.new(0, 0, -1)
+                modDir = unit * effRange
+            end
+            if effSpeed then
+                if type(velocity) == "number" then
+                    modVel = effSpeed
+                elseif typeof(velocity) == "Vector3" then
+                    local unit = velocity.Magnitude > 0.001 and velocity.Unit or (typeof(modDir) == "Vector3" and modDir.Magnitude > 0.001 and modDir.Unit or Vector3.new(0, 0, -1))
+                    modVel = unit * effSpeed
+                end
+            end
+            local hasOrigMaxDist, origMaxDist = false, nil
+            local hasOrigAccel, origAccel = false, nil
+            if type(castDataPacket) == "table" then
+                if effRange then
+                    hasOrigMaxDist, origMaxDist = pcall(function() return castDataPacket.MaxDistance end)
+                    pcall(function() if hasOrigMaxDist then castDataPacket.MaxDistance = effRange end end)
+                end
+                if noDrop then
+                    hasOrigAccel, origAccel = pcall(function() return castDataPacket.Acceleration end)
+                    pcall(function() if hasOrigAccel then castDataPacket.Acceleration = Vector3.zero end end)
+                end
+            end
+            local okCast, castObj = pcall(oldFn, caster, origin, modDir, modVel, castDataPacket, ...)
+            if type(castDataPacket) == "table" then
+                pcall(function()
+                    if effRange and hasOrigMaxDist then castDataPacket.MaxDistance = origMaxDist end
+                    if noDrop and hasOrigAccel then castDataPacket.Acceleration = origAccel end
+                end)
+            end
+            inAcHandler = false
+            if okCast then
+                if type(castObj) == "table" then
+                    pcall(function()
+                        if effRange and type(castObj.RayInfo) == "table" then castObj.RayInfo.MaxDistance = effRange end
+                        if noDrop and type(castObj.SetAcceleration) == "function" then castObj:SetAcceleration(Vector3.zero) end
+                    end)
+                end
+                return castObj
+            end
+            return oldFn(caster, origin, modDir, modVel, castDataPacket, ...)
+        end
+
         inAcHandler = false
         return oldFn(caster, origin, direction, velocity, castDataPacket, ...)
     end
 
     local inUnivShoot = false
     Env.__YUI_UNIV_SHOOT_HANDLER = function(oldFire, shooter, origin, direction, data, ...)
-        if inUnivShoot or shooter ~= Player or not (Config.Active and Env.sneeky_silent_aim) then
+        if inUnivShoot or shooter ~= Player or not Config.Active then
             return oldFire(shooter, origin, direction, data, ...)
         end
         if typeof(origin) ~= "Vector3" or typeof(direction) ~= "Vector3" or type(data) ~= "table" then
             return oldFire(shooter, origin, direction, data, ...)
         end
+        local effSpeed = GunMods.getEffSpeed and GunMods.getEffSpeed() or nil
+        local effRange = GunMods.getEffRange and GunMods.getEffRange() or nil
+        local noDrop = Config.GunNoDrop
+
         inUnivShoot = true
         local getter = Env.__YUI_SILENT_GET_TARGET
         local okG, cPart, _, cChar, cPlr, cMode, cVeh = false, nil, nil, nil, nil, nil, nil
-        if getter then
+        if Env.sneeky_silent_aim and getter then
             okG, cPart, _, cChar, cPlr, cMode, cVeh = pcall(getter, origin, true)
             if not okG then cPart = nil end
         end
@@ -3898,9 +5067,14 @@ local function setupUniversalCombatHooks()
                 local delta = predPos - origin
                 local dist = delta.Magnitude
                 if dist > 0.001 then newDir = delta / dist end
-                clientData.shellMaxDist = 1e6
-                clientData.shellSpeed = M.clamp(dist * 65 + 2500, 6000, 95000)
+                clientData.shellMaxDist = effRange or 1e6
+                clientData.shellSpeed = effSpeed or M.clamp(dist * 65 + 2500, 6000, 95000)
                 clientData.maxPenetrationCount = M.max(tonumber(data.maxPenetrationCount) or 3, 25)
+                if noDrop then
+                    if clientData.gravity ~= nil then clientData.gravity = 0 end
+                    if clientData.shellGravity ~= nil then clientData.shellGravity = 0 end
+                    if clientData.BulletDrop ~= nil then clientData.BulletDrop = 0 end
+                end
                 TrackedUnivWfData[clientData] = {
                     targetPart = cPart, targetChar = cChar, targetVeh = cVeh,
                     mode = cMode, wallbang = Env.sneeky_wallbang, born = M.clock(),
@@ -3911,6 +5085,19 @@ local function setupUniversalCombatHooks()
             inUnivShoot = false
             if okCall then return res end
             return oldFire(shooter, origin, direction, data, ...)
+        elseif effSpeed or effRange or noDrop then
+            local clientData = {}
+            for k, v in pairs(data) do clientData[k] = v end
+            if effSpeed then clientData.shellSpeed = effSpeed end
+            if effRange then clientData.shellMaxDist = effRange end
+            if noDrop then
+                if clientData.gravity ~= nil then clientData.gravity = 0 end
+                if clientData.shellGravity ~= nil then clientData.shellGravity = 0 end
+                if clientData.BulletDrop ~= nil then clientData.BulletDrop = 0 end
+            end
+            local okCall, res = pcall(oldFire, shooter, origin, direction, clientData, ...)
+            inUnivShoot = false
+            if okCall then return res end
         end
         inUnivShoot = false
         return oldFire(shooter, origin, direction, data, ...)
@@ -3947,23 +5134,96 @@ local function setupUniversalCombatHooks()
     if not mmReady then
         local oldNc
         oldNc = safeHookMetamethod(game, "__namecall", function(self, ...)
-            local h = Env.__YUI_UNIV_NAMECALL_HANDLER
-            if h then
-                return h(oldNc, self, ...)
+            if checkcaller() or not getnamecallmethod then
+                return oldNc(self, ...)
+            end
+            local planner = Env.__YUI_UNIV_NC_PLANNER
+            if not planner then
+                return oldNc(self, ...)
+            end
+            local method = getnamecallmethod()
+            local act, r1, r2, r3 = planner(self, method, ...)
+            if act == 1 then
+                return oldNc(self, r1, r2)
+            elseif act == 2 then
+                return oldNc(self, r1, r2, r3)
+            elseif act == 3 then
+                return oldNc(self, table.unpack(r1, 1, r2))
+            elseif act == 4 then
+                return r1
+            elseif act == 5 then
+                return table.unpack(r1, 1, r2)
             end
             return oldNc(self, ...)
         end)
         local oldIdx
         oldIdx = safeHookMetamethod(game, "__index", function(self, k)
-            local h = Env.__YUI_UNIV_INDEX_HANDLER
-            if h then
-                return h(oldIdx, self, k)
+            if checkcaller() or type(k) ~= "string" or (k ~= "Hit" and k ~= "Target" and k ~= "UnitRay") then
+                return oldIdx(self, k)
+            end
+            local planner = Env.__YUI_UNIV_INDEX_PLANNER
+            if planner then
+                local okP, matched, val = planner(self, k)
+                if okP and matched then
+                    return val
+                end
             end
             return oldIdx(self, k)
         end)
         if oldNc or oldIdx then
             Env.__YUI_UNIV_MM_HOOKED = true
             mmReady = true
+        end
+    end
+
+    if type(hookfunction) == "function" and not Env.__YUI_UNIV_DIRECT_RAY_HOOKED then
+        Env.__YUI_UNIV_DIRECT_RAY_HOOKED = true
+        pcall(function()
+            local origRc
+            origRc = clonefunction(hookfunction(workspace.Raycast, newcclosure(function(ws, origin, direction, params)
+                if checkcaller() or inUnivRayHook or not Config.Active or not rawequal(ws, workspace) then
+                    return origRc(ws, origin, direction, params)
+                end
+                inUnivRayHook = true
+                local planner = Env.__YUI_UNIV_NC_PLANNER
+                local act, r1, r2, r3 = 0, nil, nil, nil
+                if planner then
+                    act, r1, r2, r3 = planner(ws, "Raycast", origin, direction, params)
+                end
+                inUnivRayHook = false
+                if act == 1 then
+                    return origRc(ws, r1, r2)
+                elseif act == 2 then
+                    return origRc(ws, r1, r2, r3)
+                end
+                return origRc(ws, origin, direction, params)
+            end)))
+        end)
+        for _, mName in ipairs({"FindPartOnRay", "FindPartOnRayWithIgnoreList", "FindPartOnRayWithWhitelist"}) do
+            pcall(function()
+                local fn = workspace[mName]
+                if type(fn) == "function" then
+                    local origF
+                    origF = clonefunction(hookfunction(fn, newcclosure(function(ws, ...)
+                        if checkcaller() or inUnivRayHook or not Config.Active or not rawequal(ws, workspace) then
+                            return origF(ws, ...)
+                        end
+                        inUnivRayHook = true
+                        local planner = Env.__YUI_UNIV_NC_PLANNER
+                        local act, r1, r2 = 0, nil, nil
+                        if planner then
+                            act, r1, r2 = planner(ws, mName, ...)
+                        end
+                        inUnivRayHook = false
+                        if act == 3 then
+                            return origF(ws, table.unpack(r1, 1, r2))
+                        elseif act == 5 then
+                            return table.unpack(r1, 1, r2)
+                        end
+                        return origF(ws, ...)
+                    end)))
+                end
+            end)
         end
     end
 
@@ -3974,6 +5234,7 @@ local function setupUniversalCombatHooks()
         local function tryHookUniversalModule(inst)
             if not (inst and inst:IsA("ModuleScript")) then return end
             local n = inst.Name
+            local nl = n:lower()
             if n == "ActiveCast" then
                 if hookedMods[inst] then return end
                 local okR, ac = pcall(require, inst)
@@ -3984,6 +5245,43 @@ local function setupUniversalCombatHooks()
                         local h = Env.__YUI_UNIV_AC_HANDLER
                         if h then return h(oldAc, caster, origin, direction, velocity, castDataPacket, ...) end
                         return oldAc(caster, origin, direction, velocity, castDataPacket, ...)
+                    end)))
+                end
+            elseif nl:find("fastcast", 1, true) and not hookedMods[inst] then
+                local okR, fc = pcall(require, inst)
+                if okR and type(fc) == "table" and type(rawget(fc, "Fire")) == "function" then
+                    hookedMods[inst] = true
+                    local oldFcFire
+                    oldFcFire = clonefunction(hookfunction(rawget(fc, "Fire"), newcclosure(function(caster, origin, direction, velocity, behavior, ...)
+                        if not inAcHandler and Config.Active and Env.sneeky_silent_aim and typeof(origin) == "Vector3" then
+                            local getter = Env.__YUI_SILENT_GET_TARGET
+                            local okG, c, _, _, cPlr, cMode = getter and pcall(getter, origin, true)
+                            if okG and c and c.Parent and cMode ~= "HEAD_BLOCKED" and cMode ~= "VEHICLE_BLOCKED" then
+                                local targetEntry = cPlr and PlayerCache[cPlr] or nil
+                                local aimPos = getPredictedPartPos(c, targetEntry, lastCombatDt)
+                                local d = aimPos - origin
+                                if d.Magnitude > 0.001 then
+                                    local unit = d.Unit
+                                    local effSpeed = (GunMods.getEffSpeed and GunMods.getEffSpeed())
+                                    local newDir = unit * ((typeof(direction) == "Vector3" and direction.Magnitude > 0.001) and direction.Magnitude or 1)
+                                    local newVel = velocity
+                                    if effSpeed then
+                                        newVel = (type(velocity) == "number") and effSpeed or (unit * effSpeed)
+                                    elseif typeof(velocity) == "Vector3" then
+                                        newVel = unit * M.max(velocity.Magnitude, 1)
+                                    end
+                                    return oldFcFire(caster, origin, newDir, newVel, behavior, ...)
+                                end
+                            end
+                        end
+                        if not inAcHandler and Config.Active then
+                            local effSpeed = GunMods.getEffSpeed and GunMods.getEffSpeed() or nil
+                            if effSpeed then
+                                local modVel = (type(velocity) == "number") and effSpeed or (typeof(velocity) == "Vector3" and velocity.Magnitude > 0.001 and (velocity.Unit * effSpeed) or velocity)
+                                return oldFcFire(caster, origin, direction, modVel, behavior, ...)
+                            end
+                        end
+                        return oldFcFire(caster, origin, direction, velocity, behavior, ...)
                     end)))
                 end
             elseif n == "ShootModule" and not Env.__YUI_UNIV_SHOOT_HOOKED then
@@ -4337,6 +5635,237 @@ do
             end
         end)
         HeadlessBackup[head] = nil
+    end
+
+    local SpoofedNameLabels = setmetatable({}, {__mode = "k"})
+    local GuardedWrite = setmetatable({}, {__mode = "k"})
+    local OrigHumDisplayNames = setmetatable({}, {__mode = "k"})
+    local hideNameConns = {}
+    local prevTextChatCb = nil
+    local textChatHooked = false
+
+    local function isProtectedOwnUi(inst)
+        if not inst then return true end
+        local p = inst
+        for _ = 1, 8 do
+            if not p then break end
+            if p:GetAttribute("YuiKeepRealName") == true then return true end
+            if Runtime.ESP and Runtime.ESP.Gui and p == Runtime.ESP.Gui then return true end
+            p = p.Parent
+        end
+        return false
+    end
+
+    local function writeGuarded(lbl, txt)
+        if not (lbl and lbl.Parent) or lbl.Text == txt then return end
+        GuardedWrite[lbl] = true
+        pcall(function() lbl.Text = txt end)
+        GuardedWrite[lbl] = nil
+    end
+
+    function Visuals.replaceNameOnly(txt, alias)
+        if type(txt) ~= "string" or txt == "" then return nil end
+        local uName, dName = Player.Name, Player.DisplayName
+        local updated, changed = txt, false
+        if uName and uName ~= "" then
+            local atPat = "@" .. uName:gsub("(%W)", "%%%1")
+            if updated:find(atPat) then
+                updated = updated:gsub(atPat, "@" .. alias)
+                changed = true
+            end
+        end
+        if dName and dName ~= "" and dName ~= uName and updated:find(dName, 1, true) then
+            updated = updated:gsub(dName:gsub("(%W)", "%%%1"), alias)
+            changed = true
+        end
+        if uName and uName ~= "" and updated:find(uName, 1, true) then
+            updated = updated:gsub(uName:gsub("(%W)", "%%%1"), alias)
+            changed = true
+        end
+        local otherAlias = (alias == "ANONYMOUS") and "アノニマス" or "ANONYMOUS"
+        if updated:find(otherAlias, 1, true) then
+            updated = updated:gsub(otherAlias:gsub("(%W)", "%%%1"), alias)
+            changed = true
+        end
+        return changed and updated or nil
+    end
+
+    function Visuals.bindHideName(lbl)
+        if not Config.HideNameEnabled or not (lbl and (lbl:IsA("TextLabel") or lbl:IsA("TextButton"))) or isProtectedOwnUi(lbl) then
+            return
+        end
+        local curTxt = lbl.Text or ""
+        if curTxt == "" or curTxt:match("^%s*%[.-%]%s*$") then return end
+        local alias = Config.HideNameAlias or "ANONYMOUS"
+        local entry = SpoofedNameLabels[lbl]
+        if not entry then
+            local patched = Visuals.replaceNameOnly(curTxt, alias)
+            if not patched then return end
+            entry = {origText = curTxt, conn = nil}
+            SpoofedNameLabels[lbl] = entry
+            writeGuarded(lbl, patched)
+            entry.conn = lbl:GetPropertyChangedSignal("Text"):Connect(function()
+                if GuardedWrite[lbl] or not Config.HideNameEnabled then return end
+                local latest = lbl.Text or ""
+                entry.origText = latest
+                local rep = Visuals.replaceNameOnly(latest, Config.HideNameAlias or "ANONYMOUS")
+                if rep then writeGuarded(lbl, rep) end
+            end)
+        else
+            local patched = Visuals.replaceNameOnly(entry.origText, alias)
+            if patched then writeGuarded(lbl, patched) end
+        end
+    end
+
+    local function applyHumHideName(char)
+        if not (Config.HideNameEnabled and char and char.Parent) then return end
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if hum then
+            if OrigHumDisplayNames[hum] == nil then
+                OrigHumDisplayNames[hum] = hum.DisplayName
+            end
+            local alias = Config.HideNameAlias or "ANONYMOUS"
+            if hum.DisplayName ~= alias then
+                pcall(function() hum.DisplayName = alias end)
+            end
+        end
+    end
+
+    local function ensureHideNameWatchers()
+        if not textChatHooked then
+            pcall(function()
+                if TextChatService then
+                    textChatHooked = true
+                    prevTextChatCb = TextChatService.OnIncomingMessage
+                    TextChatService.OnIncomingMessage = function(message)
+                        local props = Instance.new("TextChatMessageProperties")
+                        if prevTextChatCb then
+                            local okC, res = pcall(prevTextChatCb, message)
+                            if okC and res then props = res end
+                        end
+                        if Config.Active and Config.HideNameEnabled and message then
+                            local alias = Config.HideNameAlias or "ANONYMOUS"
+                            local isSelf = (message.TextSource and message.TextSource.UserId == Player.UserId)
+                            local curPrefix = (props.PrefixText ~= "" and props.PrefixText) or message.PrefixText or ""
+                            if isSelf or Visuals.replaceNameOnly(curPrefix, alias) then
+                                local maskedP = Visuals.replaceNameOnly(curPrefix, alias)
+                                if maskedP then props.PrefixText = maskedP end
+                            end
+                            local curText = (props.Text ~= "" and props.Text) or message.Text or ""
+                            local maskedT = Visuals.replaceNameOnly(curText, alias)
+                            if maskedT then props.Text = maskedT end
+                        end
+                        return props
+                    end
+                end
+            end)
+        end
+        if #hideNameConns == 0 then
+            local function trackHideConn(c)
+                if c then hideNameConns[#hideNameConns + 1] = c end
+            end
+            local pGui = Player:FindFirstChildOfClass("PlayerGui")
+            if pGui then
+                trackHideConn(pGui.DescendantAdded:Connect(function(d)
+                    if Config.Active and Config.HideNameEnabled and (d:IsA("TextLabel") or d:IsA("TextButton")) then
+                        Visuals.bindHideName(d)
+                    end
+                end))
+            end
+            pcall(function()
+                local cg = SafeService("CoreGui")
+                for _, sub in ipairs({"PlayerList", "ExperienceChat", "TopBarApp", "RobloxGui"}) do
+                    local f = cg and cg:FindFirstChild(sub)
+                    if f then
+                        trackHideConn(f.DescendantAdded:Connect(function(d)
+                            if Config.Active and Config.HideNameEnabled and (d:IsA("TextLabel") or d:IsA("TextButton")) then
+                                Visuals.bindHideName(d)
+                            end
+                        end))
+                    end
+                end
+            end)
+            trackHideConn(workspace.DescendantAdded:Connect(function(d)
+                if Config.Active and Config.HideNameEnabled and (d:IsA("TextLabel") or d:IsA("TextButton")) then
+                    if d:FindFirstAncestorOfClass("BillboardGui") or d:FindFirstAncestorOfClass("SurfaceGui") then
+                        Visuals.bindHideName(d)
+                    end
+                end
+            end))
+        end
+    end
+
+    function Visuals.refreshHideNames()
+        if not Config.HideNameEnabled then return end
+        ensureHideNameWatchers()
+        applyHumHideName(Player.Character)
+        for lbl, entry in pairs(SpoofedNameLabels) do
+            if lbl and lbl.Parent then
+                local patched = Visuals.replaceNameOnly(entry.origText, Config.HideNameAlias or "ANONYMOUS")
+                if patched then writeGuarded(lbl, patched) end
+            else
+                if entry.conn then pcall(function() entry.conn:Disconnect() end) end
+                SpoofedNameLabels[lbl] = nil
+            end
+        end
+        for _, root in ipairs({Player:FindFirstChildOfClass("PlayerGui"), Player.Character, Runtime.UI and Runtime.UI.GUI}) do
+            if root then
+                for _, d in ipairs(root:GetDescendants()) do
+                    if d:IsA("TextLabel") or d:IsA("TextButton") then
+                        Visuals.bindHideName(d)
+                    end
+                end
+            end
+        end
+        pcall(function()
+            local cg = SafeService("CoreGui")
+            for _, sub in ipairs({"PlayerList", "ExperienceChat", "TopBarApp", "RobloxGui"}) do
+                local f = cg and cg:FindFirstChild(sub)
+                if f then
+                    for _, d in ipairs(f:GetDescendants()) do
+                        if d:IsA("TextLabel") or d:IsA("TextButton") then
+                            Visuals.bindHideName(d)
+                        end
+                    end
+                end
+            end
+        end)
+        task.spawn(function()
+            local wsDesc = workspace:GetDescendants()
+            for idx, d in ipairs(wsDesc) do
+                if not (Config.Active and Config.HideNameEnabled) then break end
+                if (d:IsA("TextLabel") or d:IsA("TextButton")) and (d:FindFirstAncestorOfClass("BillboardGui") or d:FindFirstAncestorOfClass("SurfaceGui")) then
+                    Visuals.bindHideName(d)
+                end
+                if idx % 1500 == 0 then
+                    task.wait()
+                end
+            end
+        end)
+    end
+
+    function Visuals.restoreHiddenNames()
+        for i = #hideNameConns, 1, -1 do
+            pcall(function() hideNameConns[i]:Disconnect() end)
+            hideNameConns[i] = nil
+        end
+        for hum, origDisp in pairs(OrigHumDisplayNames) do
+            pcall(function()
+                if hum and hum.Parent then
+                    hum.DisplayName = origDisp
+                end
+            end)
+            OrigHumDisplayNames[hum] = nil
+        end
+        for lbl, entry in pairs(SpoofedNameLabels) do
+            if entry.conn then pcall(function() entry.conn:Disconnect() end) end
+            pcall(function()
+                if lbl and lbl.Parent then
+                    writeGuarded(lbl, entry.origText)
+                end
+            end)
+            SpoofedNameLabels[lbl] = nil
+        end
     end
 end
 
@@ -5231,7 +6760,7 @@ local function startPerfAndCharLoops()
         Perf.lastLuaWorkMs = (M.clock() - workT0) * 1000
     end))
 
-    local visAcc = 0
+    local visAcc, hideSweepAcc = 0, 0
     Core.trackCombat(RunService.Stepped:Connect(function()
         if myGen ~= Runtime.Gen or not Config.Active then return end
         if Config.WalkSpeedEnabled then CharPhysics.stepWalkSpeed() end
@@ -5276,6 +6805,16 @@ local function startPerfAndCharLoops()
         elseif visAcc ~= 0 then
             visAcc = 0
         end
+
+        if Config.HideNameEnabled then
+            hideSweepAcc += dt
+            if hideSweepAcc >= 10.0 then
+                hideSweepAcc = 0
+                task.spawn(Visuals.refreshHideNames)
+            end
+        elseif hideSweepAcc ~= 0 then
+            hideSweepAcc = 0
+        end
     end))
 
     Core.trackCombat(Player.CharacterAdded:Connect(function(newChar)
@@ -5288,6 +6827,7 @@ local function startPerfAndCharLoops()
                 if Config.WalkSpeedEnabled then CharPhysics.applyWalkSpeed() end
                 if Config.KorbloxRight then Visuals.applyKorblox(newChar) end
                 if Config.Headless then Visuals.applyHeadless(newChar) end
+                if Config.HideNameEnabled then Visuals.refreshHideNames() end
             end
         end)
         if newChar then
@@ -5303,6 +6843,13 @@ end
 local function startCombatAndVisualSystems()
     initPlayerCache()
     startHomingAndVelocityLoops()
+    GunMods.initWatchers()
+    if GunMods.hasAnyMod() or Config.GunInfAmmo then
+        task.defer(GunMods.applyAll)
+    end
+    if Config.HideNameEnabled then
+        task.defer(Visuals.refreshHideNames)
+    end
     if not Runtime.FovDraw then
         Runtime.FovDraw = DrawLib.new(tonumber(Env.sneeky_fov_size) or 140, getTarget, true)
     else
@@ -5321,6 +6868,7 @@ end
 
 local function stopCombatAndVisualSystems()
     playerCacheLoopStarted = false
+    GunMods.clearWatchers()
     clearActiveHomingCasts()
     for _, c in ipairs(Runtime.combatConns) do
         pcall(function() c:Disconnect() end)
@@ -5338,6 +6886,8 @@ local function resetAllFeaturesToNormal()
     Perf.frameBudgetSec = 0.0016
     Perf.activeWorkers = 2
     Perf.aiSchedulerMode = "Standard"
+    pcall(GunMods.restoreAll)
+    pcall(Visuals.restoreHiddenNames)
     pcall(CharPhysics.destroyFly)
     pcall(CharPhysics.setWalkOnWater, false)
     pcall(CharPhysics.applyWalkSpeed)
@@ -5393,7 +6943,7 @@ local function buildPlainHubUI(onRefresh, onKill)
     local TabButtons = Runtime.TabButtons
     local myGen = Runtime.Gen
 
-    local TabNames = {"Main", "Esp", "Visual", "Performance", "Misc", "Settings"}
+    local TabNames = {"Main", "Esp", "Gun Mods", "Visual", "Performance", "Misc", "Settings"}
     local ActiveTabPill, TabBtnHolder = UILib.createMainChrome(UI, myGen, 478, 340, 34, #TabNames)
     local switchTab = UILib.createTabPages(UI, Pages, TabButtons, TabNames, TabBtnHolder, ActiveTabPill)
     switchTab("Main")
@@ -5907,6 +7457,163 @@ local function buildPlainHubUI(onRefresh, onKill)
         end)
     end)
 
+    -- Gun Mods Tab (Fire Rate, Bullet Speed, Range, No Recoil, No Spread, No Bullet Drop, Inf Ammo 99999)
+    do
+        local G = Pages["Gun Mods"]
+        addStatusCard(
+            G,
+            1,
+            "🔫 Gun, Missile & Cannon Mods",
+            "Fire Rate · Bullet Speed · Range · No Recoil/Spread/Drop · 99999 Ammo",
+            Theme.CyberCyan
+        )
+
+        addToggleCard(
+            G, 2,
+            "🔥 Fire Rate Override (Guns / Missiles / Cannons)",
+            "Boosts RPM & lowers cooldowns on guns, turrets & rockets",
+            "GunFireRateEnabled",
+            function() return Config.GunFireRateEnabled end,
+            function(v)
+                Config.GunFireRateEnabled = v
+                if v then task.spawn(GunMods.applyAll) else task.spawn(GunMods.restoreCategory, "firerate") end
+            end,
+            "Gun Mods", 25
+        )
+        addInputCard(
+            G, 3,
+            "⚡ Fire Rate Value (0 - inf)",
+            "Type RPM/rate (e.g. 1200 or inf)",
+            "GunFireRateValue",
+            function() return formatFovValue(Config.GunFireRateValue) end,
+            "1200 or inf",
+            function(raw)
+                local parsed = parseFovInput(raw)
+                if parsed ~= nil then
+                    Config.GunFireRateValue = parsed
+                    if Config.GunFireRateEnabled then task.spawn(GunMods.applyAll) end
+                    return true
+                end
+                return false
+            end,
+            "Gun Mods", 65
+        )
+
+        addToggleCard(
+            G, 4,
+            "🚀 Bullet Speed Override (Guns / Missiles / Cannons)",
+            "Accelerates bullets, shells, rockets & missiles",
+            "GunBulletSpeedEnabled",
+            function() return Config.GunBulletSpeedEnabled end,
+            function(v)
+                Config.GunBulletSpeedEnabled = v
+                if v then task.spawn(GunMods.applyAll) else task.spawn(GunMods.restoreCategory, "speed") end
+            end,
+            "Gun Mods", 105
+        )
+        addInputCard(
+            G, 5,
+            "💨 Bullet Speed Value (0 - inf)",
+            "Type projectile speed (e.g. 5000 or inf)",
+            "GunBulletSpeedValue",
+            function() return formatFovValue(Config.GunBulletSpeedValue) end,
+            "5000 or inf",
+            function(raw)
+                local parsed = parseFovInput(raw)
+                if parsed ~= nil then
+                    Config.GunBulletSpeedValue = parsed
+                    if Config.GunBulletSpeedEnabled then task.spawn(GunMods.applyAll) end
+                    return true
+                end
+                return false
+            end,
+            "Gun Mods", 145
+        )
+
+        addToggleCard(
+            G, 6,
+            "📡 Range Override (Bullets / Missiles / Cannons)",
+            "Extends max distance & projectile travel range",
+            "GunRangeEnabled",
+            function() return Config.GunRangeEnabled end,
+            function(v)
+                Config.GunRangeEnabled = v
+                if v then task.spawn(GunMods.applyAll) else task.spawn(GunMods.restoreCategory, "range") end
+            end,
+            "Gun Mods", 185
+        )
+        addInputCard(
+            G, 7,
+            "📏 Weapon Range (0 - inf)",
+            "Type max range (e.g. 10000 or inf)",
+            "GunRangeValue",
+            function() return formatFovValue(Config.GunRangeValue) end,
+            "inf",
+            function(raw)
+                local parsed = parseFovInput(raw)
+                if parsed ~= nil then
+                    Config.GunRangeValue = parsed
+                    if Config.GunRangeEnabled then task.spawn(GunMods.applyAll) end
+                    return true
+                end
+                return false
+            end,
+            "Gun Mods", 225
+        )
+
+        addToggleCard(
+            G, 8,
+            "🎯 No Recoil (Zero Kick & Cam Shake)",
+            "Removes camera kick, gun recoil & screen shake",
+            "GunNoRecoil",
+            function() return Config.GunNoRecoil end,
+            function(v)
+                Config.GunNoRecoil = v
+                if v then task.spawn(GunMods.applyAll) else task.spawn(GunMods.restoreCategory, "recoil") end
+            end,
+            "Gun Mods", 265
+        )
+
+        addToggleCard(
+            G, 9,
+            "💠 No Spread (Laser Accuracy)",
+            "Eliminates hipfire/ADS bullet spread & bloom",
+            "GunNoSpread",
+            function() return Config.GunNoSpread end,
+            function(v)
+                Config.GunNoSpread = v
+                if v then task.spawn(GunMods.applyAll) else task.spawn(GunMods.restoreCategory, "spread") end
+            end,
+            "Gun Mods", 305
+        )
+
+        addToggleCard(
+            G, 10,
+            "🪶 No Bullet Drop (Flat Trajectory)",
+            "Zeroes bullet/shell/rocket gravity drop",
+            "GunNoDrop",
+            function() return Config.GunNoDrop end,
+            function(v)
+                Config.GunNoDrop = v
+                if v then task.spawn(GunMods.applyAll) else task.spawn(GunMods.restoreCategory, "drop") end
+            end,
+            "Gun Mods", 345
+        )
+
+        addToggleCard(
+            G, 11,
+            "♾️ Inf Ammo (99999 Mag & Storage · Client-Side)",
+            "Sets magazine & reserve to 99999 if client-writable; restores default when OFF",
+            "GunInfAmmo",
+            function() return Config.GunInfAmmo end,
+            function(v)
+                Config.GunInfAmmo = v
+                if v then task.spawn(GunMods.applyAll) else task.spawn(GunMods.restoreAmmo) end
+            end,
+            "Gun Mods", 385
+        )
+    end
+
     -- Visual Tab (Korblox Right Leg & Headless Head Only)
     createStatusLabel(Pages["Visual"], "Client Avatar Visuals (Korblox & Headless)", Theme.CyberCyan, false, 9)
     createPerfToggle(Pages["Visual"], "Visual", "Korblox Right Leg", "KorbloxRight", function(on)
@@ -6026,12 +7733,130 @@ local function buildPlainHubUI(onRefresh, onKill)
         TextColor3 = Theme.Text,
         Font = Enum.Font.GothamBold,
         TextSize = 10,
-        LayoutOrder = 2,
+        LayoutOrder = 4,
         ZIndex = 4,
     }, Pages["Settings"])
     UILib.corner(RefreshBtn, UDim.new(0, 7))
     UILib.stroke(RefreshBtn, Theme.SakuraPink, 1)
     UILib.attachPressSpring(RefreshBtn)
+
+    do
+        local realName = (Player.DisplayName and Player.DisplayName ~= "") and Player.DisplayName or Player.Name
+        local drawerOpen = false
+        local HideBtn = UILib.new("TextButton", {
+            Size = UDim2.new(1, -6, 0, 28),
+            BackgroundColor3 = Theme.Card,
+            Text = Config.HideNameEnabled and ("🎭 Hide Name: " .. Config.HideNameAlias .. "  v") or "🎭 Hide Name: OFF (Click to Choose)  v",
+            TextColor3 = Config.HideNameEnabled and Theme.SakuraPink or Theme.Text,
+            Font = Enum.Font.GothamBold,
+            TextSize = 10,
+            LayoutOrder = 2,
+            ZIndex = 4,
+        }, Pages["Settings"])
+        UILib.corner(HideBtn, UDim.new(0, 7))
+        local hideRgb = UILib.attachRGBLightning(HideBtn, 1.35, 0.36, 0.04, 180, "Settings")
+        hideRgb.isActive = (Config.HideNameEnabled == true)
+        UILib.attachPressSpring(HideBtn)
+
+        local Drawer = UILib.new("Frame", {
+            Size = UDim2.new(1, -6, 0, 28),
+            BackgroundColor3 = Theme.BgGlass,
+            BorderSizePixel = 0,
+            Visible = false,
+            LayoutOrder = 3,
+            ZIndex = 4,
+        }, Pages["Settings"])
+        UILib.corner(Drawer, UDim.new(0, 6))
+        UILib.stroke(Drawer, Theme.SakuraPink, 1, 0.45)
+        UILib.new("UIListLayout", {
+            FillDirection = Enum.FillDirection.Horizontal,
+            Padding = UDim.new(0, 4),
+            HorizontalAlignment = Enum.HorizontalAlignment.Center,
+            VerticalAlignment = Enum.VerticalAlignment.Center,
+        }, Drawer)
+        UILib.new("UIPadding", {PaddingLeft = UDim.new(0, 4), PaddingRight = UDim.new(0, 4)}, Drawer)
+
+        local BtnEn = UILib.new("TextButton", {
+            Size = UDim2.new(0.32, -2, 0, 20),
+            BackgroundColor3 = Color3.fromRGB(48, 28, 74),
+            Text = "ANONYMOUS",
+            TextColor3 = Theme.Text,
+            Font = Enum.Font.GothamBold,
+            TextSize = 8,
+            ZIndex = 5,
+        }, Drawer)
+        UILib.corner(BtnEn, UDim.new(0, 5))
+        UILib.attachPressSpring(BtnEn)
+
+        local BtnJp = UILib.new("TextButton", {
+            Size = UDim2.new(0.32, -2, 0, 20),
+            BackgroundColor3 = Color3.fromRGB(48, 28, 74),
+            Text = "アノニマス",
+            TextColor3 = Theme.Text,
+            Font = Enum.Font.GothamBold,
+            TextSize = 8,
+            ZIndex = 5,
+        }, Drawer)
+        UILib.corner(BtnJp, UDim.new(0, 5))
+        UILib.attachPressSpring(BtnJp)
+
+        local BtnReal = UILib.new("TextButton", {
+            Size = UDim2.new(0.36, -2, 0, 20),
+            BackgroundColor3 = Color3.fromRGB(28, 52, 64),
+            Text = realName,
+            TextColor3 = Theme.CyberCyan,
+            Font = Enum.Font.GothamBold,
+            TextSize = 8,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            ZIndex = 5,
+        }, Drawer)
+        BtnReal:SetAttribute("YuiKeepRealName", true)
+        UILib.corner(BtnReal, UDim.new(0, 5))
+        UILib.attachPressSpring(BtnReal)
+
+        local function refreshHideUi()
+            hideRgb.isActive = (Config.HideNameEnabled == true)
+            if Config.HideNameEnabled then
+                HideBtn.Text = M.fmtStr("🎭 Hide Name: %s  %s", Config.HideNameAlias, drawerOpen and "^" or "v")
+                HideBtn.TextColor3 = Theme.SakuraPink
+                BtnEn.BackgroundColor3 = (Config.HideNameAlias == "ANONYMOUS") and Theme.TabPill or Color3.fromRGB(48, 28, 74)
+                BtnJp.BackgroundColor3 = (Config.HideNameAlias == "アノニマス") and Theme.TabPill or Color3.fromRGB(48, 28, 74)
+                BtnReal.BackgroundColor3 = Color3.fromRGB(28, 52, 64)
+            else
+                HideBtn.Text = M.fmtStr("🎭 Hide Name: %s (Original)  %s", realName, drawerOpen and "^" or "v")
+                HideBtn.TextColor3 = Theme.Text
+                BtnEn.BackgroundColor3 = Color3.fromRGB(48, 28, 74)
+                BtnJp.BackgroundColor3 = Color3.fromRGB(48, 28, 74)
+                BtnReal.BackgroundColor3 = Theme.TabPill
+            end
+        end
+        HideBtn.MouseButton1Click:Connect(function()
+            Core.playMeowSFX()
+            drawerOpen = not drawerOpen
+            Drawer.Visible = drawerOpen
+            refreshHideUi()
+        end)
+        BtnEn.MouseButton1Click:Connect(function()
+            Core.playMeowSFX()
+            Config.HideNameEnabled = true
+            Config.HideNameAlias = "ANONYMOUS"
+            refreshHideUi()
+            Visuals.refreshHideNames()
+        end)
+        BtnJp.MouseButton1Click:Connect(function()
+            Core.playMeowSFX()
+            Config.HideNameEnabled = true
+            Config.HideNameAlias = "アノニマス"
+            refreshHideUi()
+            Visuals.refreshHideNames()
+        end)
+        BtnReal.MouseButton1Click:Connect(function()
+            Core.playMeowSFX()
+            Config.HideNameEnabled = false
+            Visuals.restoreHiddenNames()
+            refreshHideUi()
+        end)
+    end
 
     local KillBtn = UILib.new("TextButton", {
         Size = UDim2.new(1, -6, 0, 30),
@@ -6040,7 +7865,7 @@ local function buildPlainHubUI(onRefresh, onKill)
         TextColor3 = Theme.Text,
         Font = Enum.Font.GothamBold,
         TextSize = 10,
-        LayoutOrder = 3,
+        LayoutOrder = 5,
         ZIndex = 4,
     }, Pages["Settings"])
     UILib.corner(KillBtn, UDim.new(0, 7))
