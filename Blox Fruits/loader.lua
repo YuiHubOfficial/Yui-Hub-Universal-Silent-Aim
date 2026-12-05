@@ -1,11 +1,11 @@
 --[[
-    🌸🐾💖 Yui Hub    |    WELCOME <Roblox display name> (Blox Fruits Skill-Only Aimbot & FOV Edition) 💖🐾🌸
+    🌸🐾💖 Yui Hub    |    WELCOME <Roblox display name> (Blox Fruits Nearest Skill-Only Aimbot Edition) 💖🐾🌸
     Architecture:
       - Local Base64 Avatar Installer -> yui_avatar.jpg (Circular Draggable Toggle Button · ']' Keybind)
       - Neural AI Scanner v5: Audits Game Info, Environment & Server Staff/Admin Threats First
-      - Blox Fruits Skill-Only Aimbot (Locks ONLY Skills/M1/Guns — NEVER Moves User Camera!)
-      - Granular Target Selector: Choose Players, NPCs (Mobs), Bosses & Sea Beasts Independently
-      - Dynamic Red/Green FOV Circle & Tracer (0 - inf, default 140) + Player ESP
+      - Blox Fruits Skill-Only Aimbot (360° Nearest Target · Locks ONLY Skills/M1/Guns — NEVER Moves User Camera!)
+      - Granular Target Selector: Choose Players, NPCs (Mobs), Bosses & Sea Beasts Independently + Wallcheck
+      - Zero-Lag Player ESP (Name | Health | Studs)
 ]]
 
 if not game:IsLoaded() then
@@ -140,8 +140,8 @@ if Env.bf_floating_switch == nil then Env.bf_floating_switch = false end
 if Env.bf_skill_predict == nil then Env.bf_skill_predict = true end
 if Env.bf_teamcheck == nil then Env.bf_teamcheck = true end
 if Env.bf_safezone_skip == nil then Env.bf_safezone_skip = true end
-if Env.sneeky_fov_size == nil then Env.sneeky_fov_size = 140 end
-if Env.sneeky_fov_toggle == nil then Env.sneeky_fov_toggle = true end
+Env.sneeky_fov_size = nil
+Env.sneeky_fov_toggle = nil
 if Env.sneeky_esp == nil then Env.sneeky_esp = true end
 
 local cloneref = (type(cloneref) == "function" and cloneref)
@@ -272,34 +272,6 @@ local M = {
     fmtStr = string.format,
 }
 
-local function parseFovInput(rawText)
-    if type(rawText) == "number" then
-        if rawText ~= rawText or rawText < 0 then return nil end
-        return rawText
-    end
-    if type(rawText) ~= "string" then return nil end
-    local trimmed = rawText:match("^%s*(.-)%s*$"):lower()
-    if trimmed == "" then return nil end
-    if trimmed == "inf" or trimmed == "infinite" or trimmed == "infinity" or trimmed == "math.huge" then
-        return math.huge
-    end
-    local num = tonumber(trimmed)
-    if num and num == num and num >= 0 then
-        return num
-    end
-    return nil
-end
-
-local function formatFovValue(val)
-    if type(val) ~= "number" or val ~= val then
-        return "140"
-    end
-    if val == math.huge or val >= 1e9 then
-        return "inf"
-    end
-    return tostring(M.floor(val * 100 + 0.5) / 100)
-end
-
 ----------------------------------------------------------------
 -- Core State & UI Runtime
 ----------------------------------------------------------------
@@ -391,7 +363,6 @@ local Runtime = {
     activeTabName     = "Main",
     MeowSounds        = {},
     SoundContainer    = nil,
-    FovDraw           = nil,
     ESP               = {
         Gui       = nil,
         Entries   = {},
@@ -408,6 +379,7 @@ local Runtime = {
         currentPart    = nil,
         currentName    = "Auto",
         currentKind    = "None",
+        currentDist    = nil,
         lastSwitchT    = 0,
         floatGui       = nil,
         floatTitle     = nil,
@@ -1443,7 +1415,7 @@ do
         elseif ep.hasACS then
             ep.combatType = "ACS Engine (Universal Raycast / Visuals)"
         elseif ep.hasFastCast then
-            ep.combatType = "FastCast Generic (FOV + Visuals)"
+            ep.combatType = "FastCast Generic (Visuals)"
         elseif ep.hasGunSystem then
             ep.combatType = "Custom Gun/Weapon System (Universal)"
         else
@@ -2285,10 +2257,10 @@ do
                     ep.combatType,
                 },
                 {
-                    "[6/10] Arming Skill-Only Aimbot (Free Camera) & Dynamic FOV...",
+                    "[6/10] Arming 360° Nearest Skill-Only Aimbot (Free Camera)...",
                     (hookmetamethod ~= nil or hasHook) and "PERFECT" or "PARTIAL",
-                    "Blox Fruits Skill Aimbot + FOV",
-                    M.fmtStr("Skills-Only Lock (No Cam Lock) | Players=%s NPCs=%s Bosses=%s",
+                    "Blox Fruits Nearest Skill Aimbot",
+                    M.fmtStr("Nearest Target · Skills Only | Players=%s NPCs=%s Bosses=%s",
                         tostring(Env.bf_target_players), tostring(Env.bf_target_npcs), tostring(Env.bf_target_bosses)),
                 },
                 {
@@ -2422,7 +2394,7 @@ do
 end
 
 ----------------------------------------------------------------
--- Blox Fruits Skill-Only Aimbot (Free Camera) + Dynamic FOV & Target Selector
+-- Blox Fruits 360° Nearest Skill-Only Aimbot (Free Camera) & Target Selector
 ----------------------------------------------------------------
 local PlayerCache = {}
 local playerCacheLoopStarted = false
@@ -2716,22 +2688,6 @@ local function isPointOverHubWindow(x, y)
     return x >= pos.X and x <= (pos.X + sz.X) and y >= (pos.Y - 36) and y <= (pos.Y + sz.Y + 36)
 end
 
-local lastVpX, lastVpY, cachedCenterVec = -1, -1, Vector2.new(0, 0)
-local function getAimScreenCenter(cam)
-    local isPureTouch = UIS.TouchEnabled and not UIS.MouseEnabled
-    local lockedMouse = (UIS.MouseBehavior == Enum.MouseBehavior.LockCenter or UIS.MouseBehavior == Enum.MouseBehavior.LockCurrentPosition)
-    if isPureTouch or lockedMouse then
-        local vp = cam.ViewportSize
-        if vp.X ~= lastVpX or vp.Y ~= lastVpY then
-            lastVpX = vp.X
-            lastVpY = vp.Y
-            cachedCenterVec = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
-        end
-        return cachedCenterVec
-    end
-    return UIS:GetMouseLocation()
-end
-
 -- Always lock onto root body center (HumanoidRootPart / PrimaryPart — no Head/Torso aim)
 function Core.pickAimPart(model, entry)
     if not (model and model.Parent) then return nil end
@@ -2845,26 +2801,25 @@ function Core.getBloxFruitsEnemyFolders()
     return folders
 end
 
--- Unified Target Selector: Respects User's Independent Players / NPCs / Bosses Selection + FOV + Manual Lock!
+-- Unified 360° Nearest Target Selector: Strictly picks the closest valid enemy in studs from your character!
 local function getTarget(origin, bypassToggleCheck)
     if not Config.Active then
-        return nil, nil, nil, nil, nil
+        return nil, nil, nil, nil, nil, nil
     end
     if not bypassToggleCheck and not Env.bf_skill_aimbot then
-        return nil, nil, nil, nil, nil
+        return nil, nil, nil, nil, nil, nil
     end
 
     local cam = workspace.CurrentCamera
-    if not cam then
-        return nil, nil, nil, nil, nil
+    local myEntry = PlayerCache[Player]
+    local myChar = Player.Character
+    local myRoot = (myEntry and myEntry.root and myEntry.root.Parent == myChar and myEntry.root) or (myChar and myChar:FindFirstChild("HumanoidRootPart"))
+    local myPos = (myRoot and myRoot.Parent and myRoot.Position) or origin or (cam and cam.CFrame.Position)
+    if not myPos then
+        return nil, nil, nil, nil, nil, nil
     end
-    local camPos = cam.CFrame.Position
-    origin = origin or camPos
+    local visOrigin = (cam and cam.CFrame.Position) or (myPos + Vector3.new(0, 1.5, 0))
 
-    local fovSize = tonumber(Env.sneeky_fov_size) or 140
-    local isInfFov = (fovSize == math.huge or fovSize >= 1e9)
-    local maxFovDist = isInfFov and math.huge or fovSize
-    local screenRef = getAimScreenCenter(cam)
     local wantPlayers = (Env.bf_target_players == true)
     local wantNpcs    = (Env.bf_target_npcs == true)
     local wantBosses  = (Env.bf_target_bosses == true)
@@ -2880,13 +2835,10 @@ local function getTarget(origin, bypassToggleCheck)
             local mHum = mChar and ((mEntry and mEntry.hum and mEntry.hum.Parent == mChar) and mEntry.hum or mChar:FindFirstChildOfClass("Humanoid"))
             if mChar and mChar.Parent and (not mHum or mHum.Health > 0) and not ((mEntry and mEntry.ff) or isPlayerShielded(mPlr, mChar, mHum)) then
                 local mPart = Core.pickAimPart(mChar, mEntry)
-                if mPart and mPart.Parent and Core.passesWallcheck(origin, mPart, mChar) then
-                    if Env.bf_lock_mode == "Locked" or (now - (ab.lastSwitchT or 0)) < 1.35 then
-                        return mPart, nil, mChar, mPlr, "Player"
-                    end
-                    local mp = cam:WorldToViewportPoint(mPart.Position)
-                    if isInfFov or (mp.Z > 0 and (Vector2.new(mp.X, mp.Y) - screenRef).Magnitude <= (maxFovDist * 1.15)) then
-                        return mPart, nil, mChar, mPlr, "Player"
+                if mPart and mPart.Parent and Core.passesWallcheck(visOrigin, mPart, mChar) then
+                    local mDist = (mPart.Position - myPos).Magnitude
+                    if Env.bf_lock_mode == "Locked" or (now - (ab.lastSwitchT or 0)) < 3.0 then
+                        return mPart, nil, mChar, mPlr, "Player", mDist
                     else
                         ab.manualPlr = nil
                     end
@@ -2905,13 +2857,10 @@ local function getTarget(origin, bypassToggleCheck)
             local kindAllowed = (isB and wantBosses) or ((not isB) and wantNpcs)
             if kindAllowed and (not mHum or mHum.Health > 0) then
                 local mPart = Core.pickAimPart(mNpc, nil)
-                if mPart and mPart.Parent and Core.passesWallcheck(origin, mPart, mNpc) then
-                    if Env.bf_lock_mode == "Locked" or (now - (ab.lastSwitchT or 0)) < 1.35 then
-                        return mPart, nil, mNpc, nil, isB and "Boss" or "NPC"
-                    end
-                    local mp = cam:WorldToViewportPoint(mPart.Position)
-                    if isInfFov or (mp.Z > 0 and (Vector2.new(mp.X, mp.Y) - screenRef).Magnitude <= (maxFovDist * 1.15)) then
-                        return mPart, nil, mNpc, nil, isB and "Boss" or "NPC"
+                if mPart and mPart.Parent and Core.passesWallcheck(visOrigin, mPart, mNpc) then
+                    local mDist = (mPart.Position - myPos).Magnitude
+                    if Env.bf_lock_mode == "Locked" or (now - (ab.lastSwitchT or 0)) < 3.0 then
+                        return mPart, nil, mNpc, nil, isB and "Boss" or "NPC", mDist
                     else
                         ab.manualNpc = nil
                     end
@@ -2924,9 +2873,9 @@ local function getTarget(origin, bypassToggleCheck)
         end
     end
 
-    local cPart, cScore, cChar, cPlr, cKind = nil, math.huge, nil, nil, nil
+    local cPart, cDist, cChar, cPlr, cKind = nil, math.huge, nil, nil, nil
 
-    -- 1. Players (when User enabled Target Players)
+    -- 1. Nearest Enemy Player (360° around character)
     if wantPlayers then
         for _, plr in ipairs(Players:GetPlayers()) do
             if plr ~= Player and plr.Parent and not Core.isTeammatePlayer(plr) then
@@ -2937,27 +2886,13 @@ local function getTarget(origin, bypassToggleCheck)
                     if (not hum or hum.Health > 0) and not ((entry and entry.ff) or isPlayerShielded(plr, char, hum)) then
                         local part = Core.pickAimPart(char, entry)
                         if part and part.Parent then
-                            local vp = cam:WorldToViewportPoint(part.Position)
-                            local sd
-                            if vp.Z <= 0 then
-                                if isInfFov then
-                                    sd = 10000 + (part.Position - origin).Magnitude
-                                end
-                            else
-                                local pxDist = (Vector2.new(vp.X, vp.Y) - screenRef).Magnitude
-                                if isInfFov or pxDist <= maxFovDist then
-                                    sd = pxDist
-                                end
-                            end
-                            if sd ~= nil then
-                                local score = isInfFov and (part.Position - origin).Magnitude or sd
-                                if score < cScore and Core.passesWallcheck(origin, part, char) then
-                                    cPart = part
-                                    cScore = score
-                                    cChar = char
-                                    cPlr = plr
-                                    cKind = "Player"
-                                end
+                            local dist = (part.Position - myPos).Magnitude
+                            if dist < cDist and Core.passesWallcheck(visOrigin, part, char) then
+                                cPart = part
+                                cDist = dist
+                                cChar = char
+                                cPlr = plr
+                                cKind = "Player"
                             end
                         end
                     end
@@ -2966,42 +2901,25 @@ local function getTarget(origin, bypassToggleCheck)
         end
     end
 
-    -- 2. NPCs (Mobs) & Bosses (Bosses / Raid Bosses / Sea Beasts) — strictly respects User's toggles!
+    -- 2. Nearest NPC (Regular Mob) / Boss / Sea Beast (360° around character)
     if wantNpcs or wantBosses then
         for _, folder in ipairs(Core.getBloxFruitsEnemyFolders()) do
             if folder and folder.Parent then
                 for _, npc in ipairs(folder:GetChildren()) do
-                    if npc:IsA("Model") and npc ~= Player.Character then
+                    if npc:IsA("Model") and npc ~= myChar then
                         local hum = npc:FindFirstChildOfClass("Humanoid")
                         if not hum or hum.Health > 0 then
                             local isBoss = Core.isBloxFruitsBossModel(npc, hum)
                             if (isBoss and wantBosses) or ((not isBoss) and wantNpcs) then
                                 local part = Core.pickAimPart(npc, nil)
                                 if part and part.Parent then
-                                    local vp = cam:WorldToViewportPoint(part.Position)
-                                    local sd
-                                    if vp.Z <= 0 then
-                                        if isInfFov then
-                                            sd = 10000 + (part.Position - origin).Magnitude
-                                        end
-                                    else
-                                        local pxDist = (Vector2.new(vp.X, vp.Y) - screenRef).Magnitude
-                                        if isInfFov or pxDist <= maxFovDist then
-                                            sd = pxDist
-                                        end
-                                    end
-                                    if sd ~= nil then
-                                        local score = isInfFov and (part.Position - origin).Magnitude or sd
-                                        if isBoss then
-                                            score = score * 0.85
-                                        end
-                                        if score < cScore and Core.passesWallcheck(origin, part, npc) then
-                                            cPart = part
-                                            cScore = score
-                                            cChar = npc
-                                            cPlr = nil
-                                            cKind = isBoss and "Boss" or "NPC"
-                                        end
+                                    local dist = (part.Position - myPos).Magnitude
+                                    if dist < cDist and Core.passesWallcheck(visOrigin, part, npc) then
+                                        cPart = part
+                                        cDist = dist
+                                        cChar = npc
+                                        cPlr = nil
+                                        cKind = isBoss and "Boss" or "NPC"
                                     end
                                 end
                             end
@@ -3012,169 +2930,10 @@ local function getTarget(origin, bypassToggleCheck)
         end
     end
 
-    return cPart, nil, cChar, cPlr, cKind
+    return cPart, nil, cChar, cPlr, cKind, (cPart and cDist or nil)
 end
 
 Env.__YUI_SILENT_GET_TARGET = getTarget
-
-----------------------------------------------------------------
--- FOV Circle & Skill-Lock Tracer (Red = No Target · Green = Skill Locked)
-----------------------------------------------------------------
-local DrawLib = {}
-DrawLib.__index = DrawLib
-
-function DrawLib.new(sFOV, tFunc, mCenter)
-    local self = setmetatable({}, DrawLib)
-    self.size = tonumber(sFOV) or 140
-    self.func = tFunc
-    self.on = false
-    self.center = mCenter and true or false
-    self.lastRadius = -1
-    self.lastGreen = nil
-    self.lastPosX = -1
-    self.lastPosY = -1
-    self.lastFromX = -1
-    self.lastFromY = -1
-    self.lastToX = -1
-    self.lastToY = -1
-
-    self.p = Instance.new("ScreenGui")
-    self.p.ResetOnSpawn = false
-    self.p.IgnoreGuiInset = true
-    self.p.DisplayOrder = Core.getDisplayOrder(1, 40)
-    Core.protectGui(self.p)
-
-    do
-        self.fov = Instance.new("Frame", self.p)
-        self.fov.Name = Core.randomGuidName()
-        self.fov.AnchorPoint = Vector2.new(0.5, 0.5)
-        local r = M.clamp(self.size == math.huge and 9999 or self.size, 0, 9999)
-        self.fov.Size = UDim2.fromOffset(r * 2, r * 2)
-        self.fov.Position = UDim2.fromOffset(0, 0)
-        self.fov.BackgroundTransparency = 1
-        self.fov.ZIndex = 8
-        self.fov.Visible = self.on
-
-        local corner = Instance.new("UICorner", self.fov)
-        corner.Name = Core.randomGuidName()
-        corner.CornerRadius = UDim.new(1, 0)
-
-        local stroke = Instance.new("UIStroke", self.fov)
-        stroke.Name = Core.randomGuidName()
-        stroke.Color = Color3.new(1, 0, 0)
-        stroke.Thickness = 0.85
-        stroke.LineJoinMode = Enum.LineJoinMode.Round
-        stroke.Transparency = 0.12
-        self.fovStroke = stroke
-    end
-
-    do
-        self.line = Instance.new("Frame", self.p)
-        self.line.Name = Core.randomGuidName()
-        self.line.AnchorPoint = Vector2.new(0.5, 0.5)
-        self.line.BorderSizePixel = 0
-        self.line.Size = UDim2.fromOffset(0, 1)
-        self.line.Position = UDim2.fromOffset(0, 0)
-        self.line.BackgroundColor3 = Color3.new(0, 1, 0)
-        self.line.BackgroundTransparency = 0.15
-        self.line.ZIndex = 9
-        self.line.Visible = false
-    end
-
-    local function cSet(hasTarget)
-        if self.lastGreen == hasTarget then return end
-        self.lastGreen = hasTarget
-        local colour = hasTarget and Color3.new(0, 1, 0) or Color3.new(1, 0, 0)
-        if self.fovStroke then self.fovStroke.Color = colour end
-        if self.line then self.line.BackgroundColor3 = colour end
-    end
-
-    self.connection = RunService.RenderStepped:Connect(function()
-        local cam = workspace.CurrentCamera
-        if self.on and Config.Active and cam and self.p and self.p.Parent then
-            local pos = getAimScreenCenter(cam)
-            local renderRadius = M.clamp(self.size == math.huge and 9999 or self.size, 0, 9999)
-
-            if self.fov then
-                if self.lastPosX ~= pos.X or self.lastPosY ~= pos.Y then
-                    self.lastPosX = pos.X
-                    self.lastPosY = pos.Y
-                    self.fov.Position = UDim2.fromOffset(pos.X, pos.Y)
-                end
-                if self.lastRadius ~= renderRadius then
-                    self.lastRadius = renderRadius
-                    self.fov.Size = UDim2.fromOffset(renderRadius * 2, renderRadius * 2)
-                end
-                if not self.fov.Visible then self.fov.Visible = true end
-            end
-
-            if self.line then
-                local c = Env.bf_skill_aimbot and self.func(cam.CFrame.Position, true) or nil
-                if c and c.Parent then
-                    local worldPos = c.Position
-                    local p3d = cam:WorldToViewportPoint(worldPos)
-                    if p3d.Z > 0 then
-                        if (not self.line.Visible)
-                            or M.abs(p3d.X - self.lastToX) >= 0.5 or M.abs(p3d.Y - self.lastToY) >= 0.5
-                            or M.abs(pos.X - self.lastFromX) >= 0.5 or M.abs(pos.Y - self.lastFromY) >= 0.5 then
-                            self.lastFromX = pos.X
-                            self.lastFromY = pos.Y
-                            self.lastToX = p3d.X
-                            self.lastToY = p3d.Y
-                            local p = Vector2.new(p3d.X, p3d.Y)
-                            local npos = (pos + p) * 0.5
-                            local l = (pos - p).Magnitude
-                            local a = math.atan2(p.Y - pos.Y, p.X - pos.X)
-                            self.line.Position = UDim2.fromOffset(npos.X, npos.Y)
-                            self.line.Size = UDim2.fromOffset(l, 1)
-                            self.line.Rotation = math.deg(a)
-                        end
-                        if not self.line.Visible then self.line.Visible = true end
-                        cSet(true)
-                        return
-                    end
-                end
-                if self.line.Visible then self.line.Visible = false end
-                cSet(false)
-            end
-        else
-            if self.fov and self.fov.Visible then self.fov.Visible = false end
-            if self.line and self.line.Visible then self.line.Visible = false end
-            cSet(false)
-        end
-    end)
-
-    return self
-end
-
-function DrawLib:set(sFOV)
-    self.size = tonumber(sFOV) or 140
-end
-
-function DrawLib:start()
-    self.lastGreen = nil
-    self.lastToX = -1
-    self.on = true
-end
-
-function DrawLib:stop()
-    self.on = false
-end
-
-function DrawLib:terminate()
-    self.on = nil
-    if self.connection then
-        pcall(function() self.connection:Disconnect() end)
-        self.connection = nil
-    end
-    if self.p then
-        pcall(function() self.p:Destroy() end)
-        self.p = nil
-        self.fov = nil
-        self.fovStroke = nil
-        self.line = nil
-    end
-end
 
 ----------------------------------------------------------------
 -- Blox Fruits Skill-Only Aimbot Hooks (NEVER Touches User Camera!)
@@ -3263,11 +3022,10 @@ local function updateSkillAimbotState(dt)
 
     if cam then
         local vp = cam.ViewportSize
-        local sc = getAimScreenCenter(cam)
         LiveHookRefs.vpX = vp.X * 0.5
         LiveHookRefs.vpY = vp.Y * 0.5
-        LiveHookRefs.scX = sc.X
-        LiveHookRefs.scY = sc.Y
+        LiveHookRefs.scX = vp.X * 0.5
+        LiveHookRefs.scY = vp.Y * 0.5
     end
 
     local myEntryNow = PlayerCache[Player]
@@ -3287,8 +3045,10 @@ local function updateSkillAimbotState(dt)
         LiveHookRefs.localPosValid = false
     end
 
-    -- Pre-cache Equipped & Backpack Blox Fruits Tool Remotes + Modules.Net Combat Remotes (outside __namecall!)
-    if (now - (LiveHookRefs.lastBfScan or -100)) >= 0.30 then
+    -- Pre-cache Equipped & Backpack Blox Fruits Tool Remotes + Modules.Net Combat Remotes (instant on tool swap!)
+    local curEquippedTool = myCharNow and myCharNow:FindFirstChildOfClass("Tool") or nil
+    if curEquippedTool ~= LiveHookRefs.lastTool or (now - (LiveHookRefs.lastBfScan or -100)) >= 0.25 then
+        LiveHookRefs.lastTool = curEquippedTool
         LiveHookRefs.lastBfScan = now
         local tMap = {}
         local function scanToolBox(box)
@@ -3335,24 +3095,24 @@ local function updateSkillAimbotState(dt)
 
     local ab = Runtime.Aimbot
     if Config.Active and Env.bf_skill_aimbot and cam then
-        local tPart, _, tChar, tPlr, tKind = getTarget(cam.CFrame.Position, false)
+        local tPart, _, tChar, tPlr, tKind = getTarget(LiveHookRefs.localPosValid and LiveHookRefs.localRootPos or cam.CFrame.Position, false)
         if tPart and tPart.Parent then
             local isNpcTgt = (tPlr == nil and tChar ~= nil)
             local sEntry = (tPlr and PlayerCache[tPlr]) or (isNpcTgt and Runtime.BloxFruits.npcCache[tChar]) or nil
             local sVel = getPartVelocity(tPart, sEntry)
-            if sVel.Magnitude > 220 then
-                -- Reject Flash Step / Soru / teleport velocity spikes so skills never flip backwards
+            if sVel.Magnitude > 200 then
+                -- Reject Flash Step / Soru / knockback velocity spikes so skills never overshoot or flip
                 sVel = Vector3.zero
             end
             local originRef = LiveHookRefs.localPosValid and LiveHookRefs.localRootPos or cam.CFrame.Position
             local distFromMe = (tPart.Position - originRef).Magnitude
             local leadVec = Vector3.zero
-            if Env.bf_skill_predict ~= false and sVel.Magnitude > 1.5 then
-                local pingSec = M.clamp((Telemetry and Telemetry.livePing or 0) * 0.00045, 0, 0.07)
-                local travelSec = M.clamp(distFromMe / 520, 0, 0.16)
-                leadVec = sVel * M.clamp(pingSec + travelSec, 0, 0.19)
-                if leadVec.Magnitude > 18 then
-                    leadVec = leadVec.Unit * 18
+            if Env.bf_skill_predict ~= false and sVel.Magnitude > 1.5 and distFromMe > 8 then
+                local pingSec = M.clamp((Telemetry and Telemetry.livePing or 0) * 0.00040, 0, 0.065)
+                local travelSec = M.clamp(distFromMe / 560, 0, 0.14)
+                leadVec = sVel * M.clamp(pingSec + travelSec, 0, 0.17)
+                if leadVec.Magnitude > 14 then
+                    leadVec = leadVec.Unit * 14
                 end
             end
             local predPos = tPart.Position + leadVec
@@ -3374,11 +3134,14 @@ local function updateSkillAimbotState(dt)
 
             local newName = (tPlr and ((tPlr.DisplayName ~= "" and tPlr.DisplayName) or tPlr.Name)) or (tChar and tChar.Name) or "Target"
             local newNpc = isNpcTgt and tChar or nil
-            if ab.currentPlr ~= tPlr or ab.currentNpc ~= newNpc or ab.currentName ~= newName or ab.currentKind ~= tKind then
+            local roundedDist = M.floor(distFromMe + 0.5)
+            local distChanged = (ab.currentDist == nil or M.abs(roundedDist - ab.currentDist) >= 3)
+            if ab.currentPlr ~= tPlr or ab.currentNpc ~= newNpc or ab.currentName ~= newName or ab.currentKind ~= tKind or distChanged then
                 ab.currentPlr = tPlr
                 ab.currentNpc = newNpc
                 ab.currentName = newName
                 ab.currentKind = tKind or "Target"
+                ab.currentDist = roundedDist
                 if ab.updateFloatingLabel then ab.updateFloatingLabel() end
                 if ab.onTargetChanged then pcall(ab.onTargetChanged) end
             end
@@ -3393,6 +3156,7 @@ local function updateSkillAimbotState(dt)
             ab.currentPlr = nil
             ab.currentNpc = nil
             ab.currentPart = nil
+            ab.currentDist = nil
             if ab.currentName ~= "Auto" and not (ab.manualPlr or ab.manualNpc) then
                 ab.currentName = "Auto"
                 ab.currentKind = "None"
@@ -3462,12 +3226,12 @@ end
 local function setupBloxFruitsSkillHooks()
     Env.__YUI_WT_LIVE_REFS_V36 = LiveHookRefs
 
-    -- Smart CFrame Redirector (FIXES BACKWARDS SKILLS!):
-    --   • Origin/Character CFrame (near player): stays at v.Position and faces FORWARD toward aimPt.
-    --   • Target/Mouse.Hit CFrame (far from player): moves to aimPt AND faces FORWARD along unitD (NEVER backwards from old cursor!).
+    -- Backwards-Proof CFrame Redirector:
+    --   • Origin/Character CFrame (within 14 studs of player): stays at cfPos and faces FORWARD toward aimPt.
+    --   • Target/Mouse.Hit CFrame: moves to aimPt AND faces strictly FORWARD along unitD.
     local function rewriteSkillCFramePure(cf, origPos, aimPt, unitD)
         local cfPos = cf.Position
-        if (cfPos - origPos).Magnitude <= 22 then
+        if (cfPos - origPos).Magnitude <= 14 then
             local d = aimPt - cfPos
             if d.Magnitude > 0.5 then
                 return CFrame.lookAt(cfPos, aimPt)
@@ -3477,32 +3241,26 @@ local function setupBloxFruitsSkillHooks()
         return CFrame.lookAt(aimPt, aimPt + unitD)
     end
 
-    -- Smart Vector3 Redirector (distinguishes Origin, Unit Direction, Scaled Direction/Velocity, and World Target Position!)
+    -- Backwards-Proof Vector3 Redirector (ZERO Sea-2 Factory origin flips!):
+    --   • Pure unit direction vector (|v| in 0.92..1.08): returns unitD.
+    --   • Start/origin position when multiple spatial args exist (within 14 studs of player): preserves origin.
+    --   • ANY other Vector3 (|v| > 1.5): ALWAYS returns exact 3D world position aimPt.
     local function rewriteSkillVec3Pure(v, origPos, aimPt, unitD, hasOtherSpatialArg)
         local vm = v.Magnitude
         if vm <= 0.01 then return v, false, nil end
-        -- Unit direction vector (LookVector / M1 dir)
-        if vm >= 0.85 and vm <= 1.15 then
+        if vm >= 0.92 and vm <= 1.08 then
             return unitD, true, nil
         end
-        local distFromMe = (v - origPos).Magnitude
-        -- Player start/origin position when another spatial target arg is also present -> preserve origin!
-        if hasOtherSpatialArg and distFromMe <= 18 then
+        if hasOtherSpatialArg and (v - origPos).Magnitude <= 14 then
             return v, false, v
         end
-        -- Scaled direction / velocity vector (small vector near (0,0,0) while player is far from map origin)
-        local origMag = origPos.Magnitude
-        if origMag > 450 and vm <= 400 and distFromMe > (origMag * 0.65) then
-            return unitD * vm, true, nil
-        end
-        -- World target position
         if vm > 1.5 then
             return aimPt, true, nil
         end
         return v, false, nil
     end
 
-    local function rewriteSkillTablePure(tbl, origPos, aimPt, unitD, tPart, localChar, depth)
+    local function rewriteSkillTablePure(tbl, origPos, aimPt, unitD, depth)
         if type(tbl) ~= "table" or depth > 1 then return tbl, false end
         local clone, changed = nil, false
         local function ensureClone()
@@ -3511,7 +3269,6 @@ local function setupBloxFruitsSkillHooks()
                 for k2, v2 in pairs(tbl) do clone[k2] = v2 end
             end
         end
-        -- Count spatial entries so origin keys are never clobbered
         local spatialCount = 0
         for _, v in pairs(tbl) do
             local tv = typeof(v)
@@ -3536,17 +3293,13 @@ local function setupBloxFruitsSkillHooks()
                     ensureClone()
                     clone[k] = rewriteSkillCFramePure(v, origPos, aimPt, unitD)
                     changed = true
-                elseif tv == "Instance" and tPart and tPart.Parent and v ~= Player and v ~= localChar then
-                    ensureClone()
-                    clone[k] = tPart
-                    changed = true
                 end
             end
         end
         return changed and clone or tbl, changed
     end
 
-    -- 100% Pure-Lua __namecall handler (ONLY redirects skills/attacks/guns — NEVER touches user camera!)
+    -- 100% Pure-Lua __namecall handler (ONLY redirects skills/M1/guns — NEVER touches user camera!)
     Env.__YUI_WT_NC_HANDLER_V36 = function(oldNc, self, method, ...)
         local refs = Env.__YUI_WT_LIVE_REFS_V36
         if not refs or not refs.active or refs.purchaseOpen then
@@ -3581,7 +3334,6 @@ local function setupBloxFruitsSkillHooks()
 
                 if bfToolKind then
                     local aimPt = refs.aimPos
-                    local tPart = refs.targetPart
                     local origPos = refs.localPosValid and refs.localRootPos or refs.camPos
                     local unitD = refs.forwardUnit
                     local delta = aimPt - origPos
@@ -3590,13 +3342,14 @@ local function setupBloxFruitsSkillHooks()
                     end
 
                     if bfToolKind == "leftclick" then
+                        -- Blox Fruits Fruit/Weapon M1 LeftClickRemote(unitDirVec, combo)
                         for i = 1, M.min(nArgs, 3) do
                             local v = args[i]
                             local tv = typeof(v)
                             if tv == "Vector3" then
-                                local rep, ch = rewriteSkillVec3Pure(v, origPos, aimPt, unitD, false)
-                                if ch then
-                                    args[i] = rep
+                                local vm = v.Magnitude
+                                if vm > 0.01 then
+                                    args[i] = (vm <= 1.5) and unitD or aimPt
                                     Runtime.BloxFruits.m1Redirs += 1
                                     modified = true
                                     break
@@ -3609,6 +3362,7 @@ local function setupBloxFruitsSkillHooks()
                             end
                         end
                     else
+                        -- Blox Fruits Tool Skill RemoteEvent / RemoteFunction (Godhuman, Portal, CDK, Fruits, Swords, Fighting Styles)
                         local spatialCnt = 0
                         local maxCheck = M.min(nArgs, 5)
                         for i = 1, maxCheck do
@@ -3633,11 +3387,8 @@ local function setupBloxFruitsSkillHooks()
                             elseif tv == "CFrame" then
                                 args[i] = rewriteSkillCFramePure(v, origPos, aimPt, unitD)
                                 skillChanged = true
-                            elseif tv == "Instance" and tPart and tPart.Parent and v ~= Player and v ~= refs.localChar then
-                                args[i] = tPart
-                                skillChanged = true
                             elseif tv == "table" then
-                                local rep, ch = rewriteSkillTablePure(v, origPos, aimPt, unitD, tPart, refs.localChar, 0)
+                                local rep, ch = rewriteSkillTablePure(v, origPos, aimPt, unitD, 0)
                                 if ch then
                                     args[i] = rep
                                     skillChanged = true
@@ -3711,27 +3462,19 @@ local function setupBloxFruitsSkillHooks()
             local origin, direction, params = ...
             if typeof(origin) == "Vector3" and typeof(direction) == "Vector3" then
                 local dMag = direction.Magnitude
-                if dMag >= 14 and not (dMag < 30 and (direction.Y / dMag) < -0.92) then
-                    -- Ignore 3rd-person Poppercam camera-collision raycasts (Head -> Camera behind player)
-                    local isPopperRay = false
-                    if dMag <= 50 and refs.localPosValid and (origin - refs.localHeadPos).Magnitude <= 5 then
-                        local toCam = refs.camPos - origin
-                        if toCam.Magnitude > 1 and (direction / dMag):Dot(toCam.Unit) > 0.90 then
-                            isPopperRay = true
-                        end
-                    end
-                    if not isPopperRay then
-                        local nearCam = (origin - refs.camPos).Magnitude <= 35
-                        local nearChar = refs.localPosValid and ((origin - refs.localHeadPos).Magnitude <= 35 or (origin - refs.localRootPos).Magnitude <= 35)
-                        if nearCam or nearChar then
-                            local toTgt = refs.aimPos - origin
-                            local tMag = toTgt.Magnitude
-                            if tMag > 0.25 then
-                                local newDir = (toTgt / tMag) * M.max(dMag, tMag + 25)
-                                Runtime.BloxFruits.rayRedirs += 1
-                                if setnamecallmethod then setnamecallmethod(method) end
-                                return oldNc(self, origin, newDir, params)
-                            end
+                -- Only redirect long skill/mouse aim rays (>= 45 studs) so dash/ground/Poppercam physics rays are NEVER touched!
+                if dMag >= 45 then
+                    local nearCam = (origin - refs.camPos).Magnitude <= 35
+                    local nearChar = refs.localPosValid and ((origin - refs.localHeadPos).Magnitude <= 35 or (origin - refs.localRootPos).Magnitude <= 35)
+                    if nearCam or nearChar then
+                        local toTgt = refs.aimPos - origin
+                        local tMag = toTgt.Magnitude
+                        -- Forward-alignment guard: NEVER redirect if origin->aimPt opposes player->aimPt (prevents between-cam-and-player flips!)
+                        if tMag > 0.5 and toTgt:Dot(refs.forwardUnit) > 0 then
+                            local newDir = (toTgt / tMag) * M.max(dMag, tMag + 25)
+                            Runtime.BloxFruits.rayRedirs += 1
+                            if setnamecallmethod then setnamecallmethod(method) end
+                            return oldNc(self, origin, newDir, params)
                         end
                     end
                 end
@@ -3743,13 +3486,13 @@ local function setupBloxFruitsSkillHooks()
                 local origin = ray.Origin
                 local direction = ray.Direction
                 local dMag = direction.Magnitude
-                if dMag >= 14 and not (dMag < 30 and (direction.Y / dMag) < -0.92) then
+                if dMag >= 45 then
                     local nearCam = (origin - refs.camPos).Magnitude <= 35
                     local nearChar = refs.localPosValid and ((origin - refs.localHeadPos).Magnitude <= 35 or (origin - refs.localRootPos).Magnitude <= 35)
                     if nearCam or nearChar then
                         local toTgt = refs.aimPos - origin
                         local tMag = toTgt.Magnitude
-                        if tMag > 0.05 then
+                        if tMag > 0.5 and toTgt:Dot(refs.forwardUnit) > 0 then
                             local newRay = Ray.new(origin, (toTgt / tMag) * M.max(dMag, tMag + 25))
                             Runtime.BloxFruits.rayRedirs += 1
                             local nRest = select("#", ...)
@@ -3767,16 +3510,17 @@ local function setupBloxFruitsSkillHooks()
             and refs.cam and rawequal(self, refs.cam) then
             local x, y = ...
             if type(x) == "number" and type(y) == "number" then
-                local dx1, dy1 = x - refs.scX, y - refs.scY
-                local dx2, dy2 = x - refs.vpX, y - refs.vpY
-                local dx3, dy3 = x - refs.mrX, y - refs.mrY
-                local dx4, dy4 = x - refs.miX, y - refs.miY
-                if (dx1 * dx1 + dy1 * dy1) <= 40000 or (dx2 * dx2 + dy2 * dy2) <= 40000
-                    or (dx3 * dx3 + dy3 * dy3) <= 40000 or (dx4 * dx4 + dy4 * dy4) <= 40000 then
-                    local delta = refs.aimPos - refs.camPos
-                    local mag = delta.Magnitude
-                    if mag > 0.001 then
-                        return Ray.new(refs.camPos, delta / mag)
+                local dx1, dy1 = x - refs.vpX, y - refs.vpY
+                local dx2, dy2 = x - refs.mrX, y - refs.mrY
+                local dx3, dy3 = x - refs.miX, y - refs.miY
+                if (dx1 * dx1 + dy1 * dy1) <= 40000 or (dx2 * dx2 + dy2 * dy2) <= 40000 or (dx3 * dx3 + dy3 * dy3) <= 40000 then
+                    local fUnit = refs.forwardUnit
+                    local camToAim = refs.aimPos - refs.camPos
+                    -- If enemy is squeezed between camera and player, emit forward ray from player root so skills NEVER fire backwards!
+                    if camToAim.Magnitude > 1.5 and camToAim:Dot(fUnit) > 0 then
+                        return Ray.new(refs.camPos, camToAim.Unit)
+                    elseif refs.localPosValid then
+                        return Ray.new(refs.localRootPos, fUnit)
                     end
                 end
             end
@@ -3802,15 +3546,19 @@ local function setupBloxFruitsSkillHooks()
             if k == "Hit" then
                 return CFrame.lookAt(aimPt, aimPt + fUnit)
             end
-            local delta = aimPt - refs.camPos
-            local mag = delta.Magnitude
-            if mag > 0.001 then
-                local unit = delta / mag
-                if k == "Origin" then
+            local camToAim = aimPt - refs.camPos
+            if k == "Origin" then
+                if camToAim.Magnitude > 1.5 and camToAim:Dot(fUnit) > 0 then
                     return CFrame.lookAt(refs.camPos, aimPt)
-                else
-                    return Ray.new(refs.camPos, unit)
                 end
+                local orig = refs.localPosValid and refs.localRootPos or refs.camPos
+                return CFrame.lookAt(orig, orig + fUnit)
+            else
+                if camToAim.Magnitude > 1.5 and camToAim:Dot(fUnit) > 0 then
+                    return Ray.new(refs.camPos, camToAim.Unit)
+                end
+                local orig = refs.localPosValid and refs.localRootPos or refs.camPos
+                return Ray.new(orig, fUnit)
             end
         end
         return oldIdx(self, k)
@@ -3818,7 +3566,7 @@ local function setupBloxFruitsSkillHooks()
 
     if Env.__YUI_WT_MM_V36_HOOKED then
         Runtime.BloxFruits.hooked = true
-        Runtime.HookStatus = "Blox Fruits Skill Aimbot Active (Skills Z/X/C/V/F · M1 · Guns · Free Camera)"
+        Runtime.HookStatus = "Blox Fruits Nearest Skill Aimbot Active (360° Nearest · Free Camera)"
         return true
     end
 
@@ -3856,7 +3604,7 @@ local function setupBloxFruitsSkillHooks()
     if oldNc or oldIdx then
         Env.__YUI_WT_MM_V36_HOOKED = true
         Runtime.BloxFruits.hooked = true
-        Runtime.HookStatus = "Blox Fruits Skill Aimbot Active (Skills Z/X/C/V/F · M1 · Guns · Free Camera)"
+        Runtime.HookStatus = "Blox Fruits Nearest Skill Aimbot Active (360° Nearest · Free Camera)"
         return true
     end
     Runtime.HookStatus = "Executor missing hookmetamethod (Limited skill hook)"
@@ -5745,13 +5493,14 @@ do
     local AB = Runtime.Aimbot
 
     function AB.getCandidates()
+        local myEntry = PlayerCache[Player]
+        local myChar = Player.Character
+        local myRoot = (myEntry and myEntry.root and myEntry.root.Parent == myChar and myEntry.root) or (myChar and myChar:FindFirstChild("HumanoidRootPart"))
         local cam = workspace.CurrentCamera
-        if not cam then return {} end
-        local origin = cam.CFrame.Position
-        local screenRef = getAimScreenCenter(cam)
-        local fovSize = tonumber(Env.sneeky_fov_size) or 140
-        local isInfFov = (fovSize == math.huge or fovSize >= 1e9)
-        local maxFovDist = isInfFov and math.huge or fovSize
+        local myPos = (myRoot and myRoot.Parent and myRoot.Position) or (cam and cam.CFrame.Position)
+        if not myPos then return {} end
+        local visOrigin = (cam and cam.CFrame.Position) or (myPos + Vector3.new(0, 1.5, 0))
+
         local wantPlrs = (Env.bf_target_players == true)
         local wantNpcs = (Env.bf_target_npcs == true)
         local wantBoss = (Env.bf_target_bosses == true)
@@ -5766,16 +5515,13 @@ do
                         local hum = (entry and entry.hum and entry.hum.Parent == char) and entry.hum or char:FindFirstChildOfClass("Humanoid")
                         if (not hum or hum.Health > 0) and not ((entry and entry.ff) or isPlayerShielded(plr, char, hum)) then
                             local part = Core.pickAimPart(char, entry)
-                            if part and part.Parent and Core.passesWallcheck(origin, part, char) then
-                                local vp = cam:WorldToViewportPoint(part.Position)
-                                local sd = (vp.Z > 0) and (Vector2.new(vp.X, vp.Y) - screenRef).Magnitude or (10000 + (part.Position - origin).Magnitude)
-                                if isInfFov or (vp.Z > 0 and sd <= maxFovDist * 1.25) then
-                                    out[#out + 1] = {
-                                        plr = plr, npc = nil, part = part, kind = "Player",
-                                        name = (plr.DisplayName ~= "" and plr.DisplayName) or plr.Name,
-                                        score = isInfFov and (part.Position - origin).Magnitude or sd,
-                                    }
-                                end
+                            if part and part.Parent and Core.passesWallcheck(visOrigin, part, char) then
+                                local d = (part.Position - myPos).Magnitude
+                                out[#out + 1] = {
+                                    plr = plr, npc = nil, part = part, kind = "Player",
+                                    name = (plr.DisplayName ~= "" and plr.DisplayName) or plr.Name,
+                                    score = d, dist = M.floor(d + 0.5),
+                                }
                             end
                         end
                     end
@@ -5787,23 +5533,18 @@ do
             for _, folder in ipairs(Core.getBloxFruitsEnemyFolders()) do
                 if folder and folder.Parent then
                     for _, npc in ipairs(folder:GetChildren()) do
-                        if npc:IsA("Model") and npc ~= Player.Character then
+                        if npc:IsA("Model") and npc ~= myChar then
                             local hum = npc:FindFirstChildOfClass("Humanoid")
                             if not hum or hum.Health > 0 then
                                 local isBoss = Core.isBloxFruitsBossModel(npc, hum)
                                 if (isBoss and wantBoss) or ((not isBoss) and wantNpcs) then
                                     local part = Core.pickAimPart(npc, nil)
-                                    if part and part.Parent and Core.passesWallcheck(origin, part, npc) then
-                                        local vp = cam:WorldToViewportPoint(part.Position)
-                                        local sd = (vp.Z > 0) and (Vector2.new(vp.X, vp.Y) - screenRef).Magnitude or (10000 + (part.Position - origin).Magnitude)
-                                        if isInfFov or (vp.Z > 0 and sd <= maxFovDist * 1.25) then
-                                            local sc = isInfFov and (part.Position - origin).Magnitude or sd
-                                            if isBoss then sc = sc * 0.85 end
-                                            out[#out + 1] = {
-                                                plr = nil, npc = npc, part = part, kind = isBoss and "Boss" or "NPC",
-                                                name = npc.Name, score = sc,
-                                            }
-                                        end
+                                    if part and part.Parent and Core.passesWallcheck(visOrigin, part, npc) then
+                                        local d = (part.Position - myPos).Magnitude
+                                        out[#out + 1] = {
+                                            plr = nil, npc = npc, part = part, kind = isBoss and "Boss" or "NPC",
+                                            name = npc.Name, score = d, dist = M.floor(d + 0.5),
+                                        }
                                     end
                                 end
                             end
@@ -5821,59 +5562,20 @@ do
         if AB.floatTitle and AB.floatTitle.Parent then
             local lockTag = ((AB.manualPlr or AB.manualNpc) and "🔒 ") or "🎯 "
             local kTag = (AB.currentKind and AB.currentKind ~= "None") and ("[" .. AB.currentKind .. "] ") or ""
-            AB.floatTitle.Text = M.fmtStr("%s%s%s", lockTag, kTag, tostring(AB.currentName or "Auto"))
+            local dTag = (AB.currentDist ~= nil) and (" (" .. tostring(AB.currentDist) .. "m)") or ""
+            AB.floatTitle.Text = M.fmtStr("%s%s%s%s", lockTag, kTag, tostring(AB.currentName or "Nearest"), dTag)
         end
     end
 
     function AB.cycleTarget()
         local list = AB.getCandidates()
         if #list == 0 then
-            local cam = workspace.CurrentCamera
-            local origin = (cam and cam.CFrame.Position) or Vector3.zero
-            if Env.bf_target_players then
-                for _, plr in ipairs(Players:GetPlayers()) do
-                    if plr ~= Player and plr.Parent and not Core.isTeammatePlayer(plr) then
-                        local entry = PlayerCache[plr] or refreshPlayerCacheEntry(plr)
-                        local char = (entry and entry.char and entry.char.Parent) and entry.char or plr.Character
-                        local hum = char and char:FindFirstChildOfClass("Humanoid")
-                        if char and char.Parent and (not hum or hum.Health > 0) and not isPlayerShielded(plr, char, hum) then
-                            local part = Core.pickAimPart(char, entry)
-                            if part and part.Parent and Core.passesWallcheck(origin, part, char) then
-                                list[#list + 1] = {plr = plr, npc = nil, part = part, kind = "Player", name = (plr.DisplayName ~= "" and plr.DisplayName) or plr.Name, score = (part.Position - origin).Magnitude}
-                            end
-                        end
-                    end
-                end
-            end
-            if Env.bf_target_npcs or Env.bf_target_bosses then
-                for _, folder in ipairs(Core.getBloxFruitsEnemyFolders()) do
-                    if folder and folder.Parent then
-                        for _, npc in ipairs(folder:GetChildren()) do
-                            if npc:IsA("Model") and npc ~= Player.Character then
-                                local hum = npc:FindFirstChildOfClass("Humanoid")
-                                if not hum or hum.Health > 0 then
-                                    local isBoss = Core.isBloxFruitsBossModel(npc, hum)
-                                    if (isBoss and Env.bf_target_bosses) or ((not isBoss) and Env.bf_target_npcs) then
-                                        local part = Core.pickAimPart(npc, nil)
-                                        if part and part.Parent and Core.passesWallcheck(origin, part, npc) then
-                                            list[#list + 1] = {plr = nil, npc = npc, part = part, kind = isBoss and "Boss" or "NPC", name = npc.Name, score = (part.Position - origin).Magnitude}
-                                        end
-                                    end
-                                end
-                            end
-                        end
-                    end
-                end
-            end
-            table.sort(list, function(a, b) return a.score < b.score end)
-        end
-
-        if #list == 0 then
             AB.manualPlr = nil
             AB.manualNpc = nil
             AB.currentPlr = nil
             AB.currentNpc = nil
             AB.currentPart = nil
+            AB.currentDist = nil
             AB.currentName = "No Target"
             AB.currentKind = "None"
             AB.updateFloatingLabel()
@@ -5900,6 +5602,7 @@ do
         AB.currentPart = pick.part
         AB.currentName = pick.name
         AB.currentKind = pick.kind
+        AB.currentDist = pick.dist
         AB.lastSwitchT = M.clock()
         Core.playMeowSFX()
         AB.updateFloatingLabel()
@@ -5912,6 +5615,7 @@ do
         AB.manualNpc = nil
         AB.currentName = "Auto"
         AB.currentKind = "None"
+        AB.currentDist = nil
         AB.lastSwitchT = 0
         AB.updateFloatingLabel()
         if AB.onTargetChanged then pcall(AB.onTargetChanged) end
@@ -6039,17 +5743,6 @@ local function startCombatAndVisualSystems()
     if Config.HideNameEnabled then
         task.defer(Visuals.refreshHideNames)
     end
-    if not Runtime.FovDraw then
-        Runtime.FovDraw = DrawLib.new(tonumber(Env.sneeky_fov_size) or 140, getTarget, true)
-    else
-        Runtime.FovDraw:set(tonumber(Env.sneeky_fov_size) or 140)
-    end
-    if Env.sneeky_fov_toggle then
-        Runtime.FovDraw:start()
-    else
-        Runtime.FovDraw:stop()
-    end
-
     ESPModule.start()
     startPerfAndCharLoops()
     task.spawn(setupBloxFruitsSkillHooks)
@@ -6062,10 +5755,6 @@ local function stopCombatAndVisualSystems()
         pcall(function() c:Disconnect() end)
     end
     Runtime.combatConns = {}
-    if Runtime.FovDraw then
-        pcall(function() Runtime.FovDraw:terminate() end)
-        Runtime.FovDraw = nil
-    end
     ESPModule.stop()
 end
 
@@ -6431,88 +6120,11 @@ local function buildPlainHubUI(onRefresh, onKill)
         return card, refreshVisual
     end
 
-    local function addInputCard(parent, order, title, subtitle, syncKey, getText, placeholder, onApply, pageTag, phaseOffset)
-        local card = UILib.new("Frame", {
-            Size = UDim2.new(1, -6, 0, 44),
-            BackgroundColor3 = Theme.Card,
-            BorderSizePixel = 0,
-            LayoutOrder = order,
-            ZIndex = 4,
-        }, parent)
-        UILib.corner(card, UDim.new(0, 7))
-        local rgbItem = UILib.attachRGBLightning(card, 1.35, 0.45, 0.08, phaseOffset or (order * 45), pageTag)
-        rgbItem.isActive = true
-
-        UILib.new("TextLabel", {
-            Size = UDim2.new(1, -110, 0, 16),
-            Position = UDim2.fromOffset(9, 5),
-            BackgroundTransparency = 1,
-            Text = title,
-            TextColor3 = Theme.Text,
-            Font = Enum.Font.GothamBold,
-            TextSize = 10,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            ZIndex = 5,
-        }, card)
-
-        UILib.new("TextLabel", {
-            Size = UDim2.new(1, -110, 0, 16),
-            Position = UDim2.fromOffset(9, 23),
-            BackgroundTransparency = 1,
-            Text = subtitle,
-            TextColor3 = Theme.Muted,
-            Font = Enum.Font.GothamMedium,
-            TextSize = 8,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            TextTruncate = Enum.TextTruncate.AtEnd,
-            ZIndex = 5,
-        }, card)
-
-        local box = UILib.new("TextBox", {
-            Size = UDim2.fromOffset(86, 24),
-            Position = UDim2.new(1, -94, 0.5, -12),
-            BackgroundColor3 = Color3.fromRGB(16, 12, 26),
-            Text = getText(),
-            PlaceholderText = placeholder or "0 - inf",
-            PlaceholderColor3 = Theme.Muted,
-            TextColor3 = Theme.CyberCyan,
-            Font = Enum.Font.GothamBold,
-            TextSize = 10,
-            ClearTextOnFocus = false,
-            ZIndex = 6,
-        }, card)
-        UILib.corner(box, UDim.new(0, 6))
-        UILib.stroke(box, Theme.CyberCyan, 1, 0.45)
-
-        local function refreshBox()
-            box.Text = getText()
-        end
-        if syncKey then
-            registerSync(syncKey, refreshBox)
-        end
-
-        box.FocusLost:Connect(function()
-            local okApplied = onApply(box.Text)
-            if okApplied then
-                Core.playMeowSFX()
-                if syncKey then
-                    notifySync(syncKey)
-                else
-                    refreshBox()
-                end
-            else
-                refreshBox()
-            end
-        end)
-
-        return card, box
-    end
-
-    -- Main Tab (Blox Fruits Skill-Only Aimbot + Independent Players/NPCs/Bosses Selector + FOV)
+    -- Main Tab (Blox Fruits 360° Nearest Skill-Only Aimbot + Independent Players/NPCs/Bosses Selector + Wallcheck)
     local _, _, hookSubLbl = addStatusCard(
         Pages["Main"],
         1,
-        "🏴‍☠️ Blox Fruits Skill Aimbot & FOV (Camera Free)",
+        "🏴‍☠️ Blox Fruits Nearest Skill Aimbot (Camera Free)",
         Runtime.HookStatus,
         Theme.CyberCyan
     )
@@ -6526,8 +6138,8 @@ local function buildPlainHubUI(onRefresh, onKill)
     addToggleCard(
         Pages["Main"],
         2,
-        "🎯 Skill Aimbot (Skills Only · Camera Stays Free)",
-        "Only skills, M1 & guns lock onto enemies in FOV — never moves your camera (Press ']' for UI)",
+        "🎯 Nearest Skill Aimbot (Skills Only · Camera Free)",
+        "Locks skills, M1 & guns onto the nearest enemy around you — never moves your camera (']' toggles UI)",
         "bf_skill_aimbot",
         function() return Env.bf_skill_aimbot end,
         function(v)
@@ -6542,7 +6154,7 @@ local function buildPlainHubUI(onRefresh, onKill)
         Pages["Main"],
         3,
         "⚔️ Aimbot Players",
-        "Skills lock onto enemy Players (skips fellow Marines, Allies & Safe Zones)",
+        "Skills lock onto nearest enemy Player (skips Marines, Allies & Safe Zones)",
         "bf_target_players",
         function() return Env.bf_target_players end,
         function(v)
@@ -6557,7 +6169,7 @@ local function buildPlainHubUI(onRefresh, onKill)
         Pages["Main"],
         4,
         "👾 Aimbot NPCs (Regular Mobs)",
-        "Skills lock onto regular grinding NPCs/Mobs (excludes Bosses)",
+        "Skills lock onto nearest regular grinding NPC/Mob (excludes Bosses)",
         "bf_target_npcs",
         function() return Env.bf_target_npcs end,
         function(v)
@@ -6572,7 +6184,7 @@ local function buildPlainHubUI(onRefresh, onKill)
         Pages["Main"],
         5,
         "👑 Aimbot Bosses (Boss & Sea Beasts)",
-        "Skills lock onto Island/Raid Bosses, Sea Beasts, Terror Sharks & Leviathan",
+        "Skills lock onto nearest Island/Raid Boss, Sea Beast, Terror Shark or Leviathan",
         "bf_target_bosses",
         function() return Env.bf_target_bosses end,
         function(v)
@@ -6583,24 +6195,36 @@ local function buildPlainHubUI(onRefresh, onKill)
         130
     )
 
-    -- Compact Skill Target Switcher Card (Easy Switching on Mobile & PC — Body Center Lock)
+    addToggleCard(
+        Pages["Main"],
+        6,
+        "🧱 Wallcheck (Line-of-Sight)",
+        "ON: Only locks visible nearest enemies (skips behind walls/islands) • OFF: Through walls",
+        "bf_wallcheck",
+        function() return Env.bf_wallcheck end,
+        function(v) Env.bf_wallcheck = v end,
+        "Main",
+        165
+    )
+
+    -- Compact Nearest Skill Target Switcher Card (Mobile & PC)
     do
         local ab = Runtime.Aimbot
         local ctrlCard = UILib.new("Frame", {
             Size = UDim2.new(1, -6, 0, 62),
             BackgroundColor3 = Theme.Card,
             BorderSizePixel = 0,
-            LayoutOrder = 6,
+            LayoutOrder = 7,
             ZIndex = 4,
         }, Pages["Main"])
         UILib.corner(ctrlCard, UDim.new(0, 7))
-        UILib.attachRGBLightning(ctrlCard, 1.35, 0.45, 0.08, 165, "Main").isActive = true
+        UILib.attachRGBLightning(ctrlCard, 1.35, 0.45, 0.08, 200, "Main").isActive = true
 
         local tgtInfoLbl = UILib.new("TextLabel", {
             Size = UDim2.new(1, -18, 0, 15),
             Position = UDim2.fromOffset(9, 4),
             BackgroundTransparency = 1,
-            Text = "🎯 Skill Target: Auto  |  Mode: Dynamic",
+            Text = "🎯 Nearest Target: Auto  |  Mode: Dynamic",
             TextColor3 = Theme.CyberCyan,
             Font = Enum.Font.GothamBold,
             TextSize = 9,
@@ -6643,9 +6267,12 @@ local function buildPlainHubUI(onRefresh, onKill)
         local function refreshAimbotControls()
             if not (ctrlCard and ctrlCard.Parent) then return end
             local kTag = (ab.currentKind and ab.currentKind ~= "None") and ("[" .. ab.currentKind .. "] ") or ""
-            local tName = (ab.manualPlr or ab.manualNpc) and ("🔒 " .. kTag .. tostring(ab.currentName or "Locked")) or (kTag .. tostring(ab.currentName or "Auto"))
+            local dTag = (ab.currentDist ~= nil) and (" (" .. tostring(ab.currentDist) .. "m)") or ""
+            local tName = (ab.manualPlr or ab.manualNpc)
+                and ("🔒 " .. kTag .. tostring(ab.currentName or "Locked") .. dTag)
+                or (kTag .. tostring(ab.currentName or "Auto") .. dTag)
             local lName = tostring(Env.bf_lock_mode or "Dynamic")
-            tgtInfoLbl.Text = M.fmtStr("🎯 Skill Target: %s  |  Mode: %s", tName, lName)
+            tgtInfoLbl.Text = M.fmtStr("🎯 Nearest Target: %s  |  %s", tName, lName)
             if lockBtn then
                 lockBtn.Text = (lName == "Locked") and "🔒 Locked" or "⚡ Auto"
                 lockBtn.BackgroundColor3 = (lName == "Locked") and Theme.SwitchOn or Color3.fromRGB(38, 26, 56)
@@ -6673,66 +6300,14 @@ local function buildPlainHubUI(onRefresh, onKill)
 
     addToggleCard(
         Pages["Main"],
-        7,
+        8,
         "📱 Floating Target Switch Pill (Mobile / PC)",
-        "On-screen draggable pill to switch or unlock your Skill Aimbot target in 1 tap",
+        "On-screen draggable pill showing nearest target & distance with 1-tap switch",
         "bf_floating_switch",
         function() return Env.bf_floating_switch end,
         function(v) Runtime.Aimbot.setFloatingSwitcher(v) end,
         "Main",
-        200
-    )
-
-    addToggleCard(
-        Pages["Main"],
-        8,
-        "⭕ FOV Circle & Tracer (Red / Green)",
-        "Green + tracer when target detected in FOV • Red when no target in FOV",
-        "sneeky_fov_toggle",
-        function() return Env.sneeky_fov_toggle end,
-        function(v)
-            Env.sneeky_fov_toggle = v
-            if Runtime.FovDraw then
-                if v then Runtime.FovDraw:start() else Runtime.FovDraw:stop() end
-            end
-        end,
-        "Main",
         235
-    )
-
-    addInputCard(
-        Pages["Main"],
-        9,
-        "📏 FOV Radius (0 - inf)",
-        "Default 140 — type 0..inf (inf = full-screen 360° skill lock)",
-        "sneeky_fov_size",
-        function() return formatFovValue(Env.sneeky_fov_size) end,
-        "140 or inf",
-        function(raw)
-            local parsed = parseFovInput(raw)
-            if parsed ~= nil then
-                Env.sneeky_fov_size = parsed
-                if Runtime.FovDraw then
-                    Runtime.FovDraw:set(parsed)
-                end
-                return true
-            end
-            return false
-        end,
-        "Main",
-        270
-    )
-
-    addToggleCard(
-        Pages["Main"],
-        10,
-        "🧱 Wallcheck (Line-of-Sight)",
-        "ON: Only locks visible targets (skips enemies behind walls/islands) • OFF: Through walls",
-        "bf_wallcheck",
-        function() return Env.bf_wallcheck end,
-        function(v) Env.bf_wallcheck = v end,
-        "Main",
-        305
     )
 
     -- Esp Tab (Player ESP Only — Clean Blox Fruits Build)
@@ -7501,7 +7076,7 @@ end
 Env.YuiHubPlainUI = destroyAll
 Env.__YUI_HUB_CLEANUP = destroyAll
 
--- Run AI Game & Staff Scanner FIRST, then open Yui Hub UI and start Silent Aim + FOV + Wallcheck + ESP + Perf + Visuals
+-- Run AI Game & Staff Scanner FIRST, then open Yui Hub UI and start Nearest Skill Aimbot + Wallcheck + ESP + Perf + Visuals
 ThreatScanner.runLoadingScanner(function()
     startCombatAndVisualSystems()
     buildPlainHubUI(hardRefresh, destroyAll)
