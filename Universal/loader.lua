@@ -1,10 +1,10 @@
 --[[
-    🌸🐾💖 Yui Hub    |    WELCOME <Roblox display name> (UI Shell + Neural AI Game & Staff Scanner + War Tycoon & Universal Combat Suite) 💖🐾🌸
+    🌸🐾💖 Yui Hub    |    WELCOME <Roblox display name> (UI Shell + Neural AI Game & Staff Scanner + War Tycoon Suite) 💖🐾🌸
     Architecture:
-      - Local Base64 Avatar Installer -> yui_avatar.jpg (Circular Draggable Toggle Button | Keybind: ])
-      - Neural AI Scanner v5 [UNIVERSAL]: Audits Game Info, Environment & Server Staff/Admin Threats First
-      - Sneeky Silent Aim + Gun/Weapon Aim Lock (Target Switcher + 0-100 Mobile/PC Stickiness Slider) + Dynamic FOV + Wallcheck + Wallbang
-      - Video-Style Player ESP (Name | Health | Studs) + Kill-Cam Full-Vehicle ESP
+      - Local Base64 Avatar Installer -> yui_avatar.jpg (Circular Draggable Toggle Button)
+      - Neural AI Scanner v4 [TURBO]: Audits Game Info, Environment & Server Staff/Admin Threats First
+      - Sneeky War Tycoon Silent Aim + Dynamic Red/Green FOV (0-inf, default 140) + Wallcheck + FastCast Bullet Redirect
+      - Video-Style Player ESP (Name | Health | Studs + Team Highlight)
 ]]
 
 if not game:IsLoaded() then
@@ -129,11 +129,6 @@ Env.__YUI_AC_HANDLER = nil
 Env.__YUI_ROCKET_HANDLER = nil
 
 if Env.sneeky_silent_aim == nil then Env.sneeky_silent_aim = true end
-if Env.sneeky_aim_lock == nil then Env.sneeky_aim_lock = false end
-if Env.sneeky_aim_stickiness == nil then Env.sneeky_aim_stickiness = 65 end
-if Env.sneeky_aim_lock_part == nil then Env.sneeky_aim_lock_part = "Head" end
-if Env.sneeky_aim_lock_hud == nil then Env.sneeky_aim_lock_hud = true end
-if Env.sneeky_aim_lock_hold_rmb == nil then Env.sneeky_aim_lock_hold_rmb = false end
 if Env.sneeky_fov_size == nil then Env.sneeky_fov_size = 140 end
 if Env.sneeky_wallcheck == nil then Env.sneeky_wallcheck = true end
 if Env.sneeky_wallbang == nil then Env.sneeky_wallbang = false end
@@ -147,6 +142,17 @@ Env.sneeky_ac130_only = nil
 if Env.sneeky_lock_submarines == nil then Env.sneeky_lock_submarines = true end
 if Env.sneeky_lock_ac130 == nil then Env.sneeky_lock_ac130 = true end
 if Env.sneeky_lock_drones == nil then Env.sneeky_lock_drones = true end
+if Env.sneeky_aimbot == nil then Env.sneeky_aimbot = false end
+if Env.sneeky_aimbot_stickiness == nil then Env.sneeky_aimbot_stickiness = 65 end
+if Env.sneeky_aimbot_part == nil then Env.sneeky_aimbot_part = "Head" end
+if Env.sneeky_aimbot_mode == nil then Env.sneeky_aimbot_mode = "Always" end
+if Env.sneeky_aimbot_lock_mode == nil then Env.sneeky_aimbot_lock_mode = "Dynamic" end
+if Env.sneeky_aimbot_floating_switch == nil then Env.sneeky_aimbot_floating_switch = false end
+if Env.sneeky_teamcheck == nil then Env.sneeky_teamcheck = false end
+if Env.sneeky_bf_target_type == nil then Env.sneeky_bf_target_type = "Both" end
+if Env.sneeky_bf_lock_bosses == nil then Env.sneeky_bf_lock_bosses = true end
+if Env.sneeky_bf_skill_predict == nil then Env.sneeky_bf_skill_predict = true end
+if Env.sneeky_bf_safezone_skip == nil then Env.sneeky_bf_safezone_skip = true end
 
 local cloneref = (type(cloneref) == "function" and cloneref)
     or (type(clonereference) == "function" and clonereference)
@@ -401,7 +407,6 @@ local Runtime = {
     TabButtons        = {},
     RGBLightningItems = {},
     activeTabName     = "Main",
-    SliderDragging    = false,
     MeowSounds        = {},
     SoundContainer    = nil,
     FovDraw           = nil,
@@ -420,7 +425,35 @@ local Runtime = {
         StepConn = nil,
     },
     HookStatus        = "Pending...",
-    OnHookStatus      = nil,
+    Aimbot            = {
+        active         = false,
+        bound          = false,
+        rmbDown        = false,
+        lmbDown        = false,
+        sliderDragging = false,
+        manualPlr      = nil,
+        manualNpc      = nil,
+        manualVeh      = nil,
+        currentPlr     = nil,
+        currentNpc     = nil,
+        currentVeh     = nil,
+        currentPart    = nil,
+        currentName    = "Auto",
+        lastSwitchT    = 0,
+        floatGui       = nil,
+        floatTitle     = nil,
+        conns          = {},
+    },
+    BloxFruits        = {
+        detected       = nil,
+        lastDetectT    = -100,
+        lastScanT      = -100,
+        npcCache       = setmetatable({}, {__mode = "k"}),
+        skillRedirs    = 0,
+        m1Redirs       = 0,
+        gunRedirs      = 0,
+        hitRedirs      = 0,
+    },
 }
 
 do
@@ -848,7 +881,7 @@ do
         btn.MouseLeave:Connect(restore)
     end
 
-    -- Floating Circular Avatar Toggle Button (Uses YUI_AVATAR_BASE64 -> yui_avatar.jpg | Keybind: ])
+    -- Floating Circular Avatar Toggle Button (Uses YUI_AVATAR_BASE64 -> yui_avatar.jpg)
     function UILib.createOpenButton(UI)
         UI.OpenButton = UILib.new("TextButton", {
             Size = UDim2.fromOffset(52, 52),
@@ -913,11 +946,7 @@ do
             if UI.Main then
                 local vis = not UI.Main.Visible
                 UI.Main.Visible = vis
-                if not vis then
-                    Runtime.SliderDragging = false
-                    local mainPage = Runtime.Pages and Runtime.Pages["Main"]
-                    if mainPage then mainPage.ScrollingEnabled = true end
-                elseif UI.MainScale then
+                if vis and UI.MainScale then
                     local baseS = UI.BaseWindowScale or 1
                     UI.MainScale.Scale = baseS * 0.90
                     TweenService:Create(UI.MainScale, TweenInfo.new(0.24, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = baseS}):Play()
@@ -931,7 +960,7 @@ do
             end
             if input.UserInputType == Enum.UserInputType.Keyboard then
                 local okS, keyStr = pcall(UIS.GetStringForKeyCode, UIS, input.KeyCode)
-                if okS and (keyStr == "]" or keyStr == "}") then
+                if okS and (keyStr == "}" or keyStr == "]") then
                     return true
                 end
             end
@@ -1043,6 +1072,7 @@ do
                 end
                 t += waitDt
                 if not heavyPause and (vis or not Config.ScriptZeroLag) then
+                    -- Calm slow-drift RGB (28 deg/sec, ~6x slower & dirty-checked for ultra-low GUI lag!)
                     local baseRot = M.floor((t * 28) % 360)
                     if vis then
                         local mRot = M.floor((baseRot * 0.85) % 360)
@@ -1170,7 +1200,7 @@ do
             Size = UDim2.fromOffset(78, 14),
             Position = UDim2.new(1, -138, 0.5, -7),
             BackgroundTransparency = 1,
-            Text = "KEY: ]",
+            Text = "EARLY ACCESS",
             TextColor3 = Theme.CyberCyan,
             Font = Enum.Font.GothamBold,
             TextSize = 8,
@@ -1207,9 +1237,6 @@ do
         CloseBtn.MouseButton1Click:Connect(function()
             Core.playMeowSFX()
             UI.Main.Visible = false
-            Runtime.SliderDragging = false
-            local mainPage = Runtime.Pages and Runtime.Pages["Main"]
-            if mainPage then mainPage.ScrollingEnabled = true end
         end)
 
         UILib.startRGBLoop(UI, myGen, mainStrokeGrad, StatusLED)
@@ -1288,7 +1315,6 @@ do
     function UILib.createTabPages(UI, Pages, TabButtons, TabNames, TabBtnHolder, ActiveTabPill)
         local function switchTab(tabName)
             Runtime.activeTabName = tabName
-            Runtime.SliderDragging = false
             for idx, name in ipairs(TabNames) do
                 if name == tabName then
                     TweenService:Create(ActiveTabPill, TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
@@ -1300,7 +1326,6 @@ do
             for name, page in pairs(Pages) do
                 local isTarget = (name == tabName)
                 page.Visible = isTarget
-                page.ScrollingEnabled = true
                 if isTarget then
                     page.CanvasPosition = Vector2.new(0, 0)
                 end
@@ -1439,16 +1464,20 @@ do
         ep.hasACS = (acsEngine ~= nil)
         ep.hasGunSystem = (gunSys ~= nil)
 
-        if ep.hasActiveCast then
+        local isBFNow = Core.isBloxFruits and Core.isBloxFruits()
+        ep.isBloxFruits = isBFNow
+        if isBFNow then
+            ep.combatType = "Blox Fruits — Native Skills / M1 / Guns / NPCs & Camlock"
+        elseif ep.hasActiveCast then
             ep.combatType = "War Tycoon — FastCastRedux / ActiveCast (Head-Only + Wallbang)"
         elseif ep.hasACS then
-            ep.combatType = "ACS Engine (Universal Raycast / Aim Lock + Silent Aim)"
+            ep.combatType = "ACS Engine (Universal Raycast / Visuals)"
         elseif ep.hasFastCast then
-            ep.combatType = "FastCast Generic (FOV + Aim Lock + Visuals)"
+            ep.combatType = "FastCast Generic (FOV + Visuals)"
         elseif ep.hasGunSystem then
-            ep.combatType = "Custom Gun/Weapon System (Universal Aim Lock + Silent Aim)"
+            ep.combatType = "Custom Gun/Weapon System (Universal)"
         else
-            ep.combatType = "Universal Roblox Experience (Aim Lock / ESP / Perf)"
+            ep.combatType = "Universal Roblox Experience (ESP / Perf / Visuals)"
         end
         return ep
     end
@@ -1470,6 +1499,7 @@ do
             severity = "CRITICAL"
         end
 
+        -- Instant non-yielding local checks (Attributes, Leaderstats, Overhead Tags, Tools, Team, Name)
         pcall(function()
             for attrName, attrVal in pairs(plr:GetAttributes()) do
                 local kLow = tostring(attrName):lower()
@@ -1562,6 +1592,7 @@ do
             end
         end
 
+        -- Parallel timeout-guarded Roblox Staff, Creator Group & Owner Friend checks
         local netDone = 0
         local checkCreatorFriend = (game.CreatorType == Enum.CreatorType.User and game.CreatorId > 0 and uid ~= game.CreatorId)
         local netTotal = 1 + ((game.CreatorType == Enum.CreatorType.Group and game.CreatorId > 0) and 1 or 0) + (checkCreatorFriend and 1 or 0)
@@ -1746,7 +1777,7 @@ do
             Size = UDim2.new(1, -20, 0, 15),
             Position = UDim2.fromOffset(10, 65),
             BackgroundTransparency = 1,
-            Text = "[AI-v5] Scanning current game metadata & auditing server staff...",
+            Text = "[AI-v4] Scanning current game metadata & auditing server staff...",
             TextColor3 = Theme.CyberCyan,
             Font = Enum.Font.GothamMedium,
             TextSize = 9,
@@ -2284,10 +2315,10 @@ do
                     ep.combatType,
                 },
                 {
-                    "[6/10] Arming Silent Aim, Gun Aim Lock & 0-100 Stickiness...",
-                    "PERFECT",
-                    "Silent Aim + Camera Aim Lock + Wallbang",
-                    M.fmtStr("Closest-in-FOV + Target Switch + Stickiness 0-100 | ActiveCast=%s", tostring(ep.hasActiveCast)),
+                    "[6/10] Arming Closest-Player Silent Aim, FOV & Wallbang...",
+                    (ep.hasActiveCast and hasHook) and "PERFECT" or "PARTIAL",
+                    "Silent Aim + Wallcheck + Wallbang",
+                    M.fmtStr("Closest-in-FOV Head-Only | Wallbang=%s | ActiveCast=%s", tostring(Env.sneeky_wallbang), tostring(ep.hasActiveCast)),
                 },
                 {
                     "[7/10] Initializing Zero-Lag ESP & Client Visuals...",
@@ -2296,9 +2327,9 @@ do
                     M.fmtStr("20Hz dirty-checked ESP | Korblox & Headless | Avatar=%s", tostring(hasAvatarFile)),
                 },
                 {
-                    "[8/10] Calibrating Universal Potato GFX & AI Perf v4...",
+                    "[8/10] Calibrating Universal Potato GFX & AI Perf v2...",
                     "PERFECT",
-                    "Reversible Potato GFX + AI Perf v4",
+                    "Reversible Potato GFX + AI Perf v2",
                     "Reversible Material/Mesh/SurfaceAppearance vault + Zero-GFX Neural Governor",
                 },
                 {
@@ -2420,30 +2451,12 @@ do
 end
 
 ----------------------------------------------------------------
--- Sneeky War Tycoon & Universal Silent Aim, Aim Lock, Wallcheck, Wallbang & ESP
+-- Sneeky War Tycoon Silent Aim, Closest-Player FOV, Wallcheck, Wallbang & ESP
 ----------------------------------------------------------------
 local PlayerCache = {}
 local playerCacheLoopStarted = false
 local lastCombatDt = 1 / 60
 local GunMods = {}
-local AimLockModule = {
-    State = {
-        pinnedKind    = nil, -- nil | "Player" | "Vehicle"
-        pinnedPlayer  = nil,
-        pinnedVeh     = nil,
-        currentPart   = nil,
-        currentLabel  = "Auto (Nearest in FOV)",
-        currentDist   = 0,
-        bindName      = nil,
-        hudGui        = nil,
-        hudFrame      = nil,
-        hudLabel      = nil,
-        onStatusSync  = nil,
-        lastCycleT    = 0,
-        lastHudText   = "",
-        lastHudColor  = nil,
-    },
-}
 local RocketProxyStats = {
     moduleFns = 0,
     bindableFns = 0,
@@ -2472,20 +2485,6 @@ local function getSafeInstName(inst)
     return nil
 end
 
-local function isHoldingWeaponTool()
-    local char = Player.Character
-    if not (char and char.Parent) then return false end
-    for _, ch in ipairs(char:GetChildren()) do
-        if ch:IsA("Tool") then
-            local tn = ch.Name:lower()
-            if not (tn:find("btools", 1, true) or tn:find("f3x", 1, true)) then
-                return true
-            end
-        end
-    end
-    return false
-end
-
 local function isPlayerShielded(plr, char, hum)
     if not (char and char.Parent) then return false end
     if char:FindFirstChildOfClass("ForceField") then
@@ -2501,6 +2500,16 @@ local function isPlayerShielded(plr, char, hum)
     if char:GetAttribute("ForceField") == true or char:GetAttribute("SpawnProtection") == true
         or char:GetAttribute("Invincible") == true or char:GetAttribute("GodMode") == true then
         return true
+    end
+    if Env.sneeky_bf_safezone_skip ~= false and Core.isBloxFruits and Core.isBloxFruits() then
+        if char:GetAttribute("SafeZone") == true or char:GetAttribute("InSafeZone") == true
+            or char:GetAttribute("PvpDisabled") == true or char:GetAttribute("PvPDisabled") == true
+            or (plr and (plr:GetAttribute("PvpDisabled") == true or plr:GetAttribute("PvPDisabled") == true or plr:GetAttribute("InSafeZone") == true)) then
+            return true
+        end
+        if char:FindFirstChild("SafeZone") ~= nil then
+            return true
+        end
     end
     return false
 end
@@ -2580,8 +2589,11 @@ local function refreshPlayerCacheEntry(plr)
         if not (sameChar and entry.head and entry.head.Parent == char) then
             entry.head = char:FindFirstChild("Head")
         end
+        if not (sameChar and entry.torso and entry.torso.Parent == char) then
+            entry.torso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or char:FindFirstChild("LowerTorso")
+        end
         if not (sameChar and entry.root and entry.root.Parent == char) then
-            entry.root = char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart
+            entry.root = char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart or entry.torso
         end
         if not (sameChar and entry.primary and entry.primary.Parent == char) then
             entry.primary = char.PrimaryPart or entry.root
@@ -2593,6 +2605,7 @@ local function refreshPlayerCacheEntry(plr)
         entry.char = char
         entry.hum = nil
         entry.head = nil
+        entry.torso = nil
         entry.root = nil
         entry.primary = nil
         entry.ff = nil
@@ -2667,9 +2680,6 @@ local function initPlayerCache()
     Core.trackCombat(Players.PlayerAdded:Connect(hookPlayerCache))
     Core.trackCombat(Players.PlayerRemoving:Connect(function(leavingPlr)
         PlayerCache[leavingPlr] = nil
-        if AimLockModule.State.pinnedPlayer == leavingPlr then
-            AimLockModule.clearPin()
-        end
     end))
     local cacheGen = Runtime.Gen
     playerCacheLoopStarted = true
@@ -2709,16 +2719,69 @@ local function getPartVelocity(part, entry)
     local obsVel = (entry and entry.obsVel) or Vector3.zero
     local asmMag, obsMag = asmVel.Magnitude, obsVel.Magnitude
     if asmMag > 22 then
+        -- Fast physics bodies (Jets, Helicopters, Tanks): trust instantaneous physics velocity (zero lag!)
         if obsMag > 10 and asmVel:Dot(obsVel) > 0 then
             return asmVel * 0.85 + obsVel * 0.15
         end
         return asmVel
     elseif obsMag > 2.0 and asmMag < obsMag * 0.35 then
+        -- CFrame-driven models (AC-130, Drones): use full observed velocity
         return obsVel
     elseif asmMag > 1.5 and obsMag > 1.5 then
         return asmVel * 0.70 + obsVel * 0.30
     end
     return (asmMag >= obsMag) and asmVel or obsVel
+end
+
+local function getPredictedPartPos(part, entry, dtLead)
+    if not (part and part.Parent) then
+        return Vector3.zero
+    end
+    return part.Position + getPartVelocity(part, entry) * M.clamp(dtLead or lastCombatDt, 0, 0.06)
+end
+
+local function solveBallisticIntercept(origin, targetPart, entry, projSpeed, gravityVec)
+    local targetPos = (targetPart and targetPart.Parent) and targetPart.Position or Vector3.zero
+    local vel = (targetPart and targetPart.Parent) and getPartVelocity(targetPart, entry) or Vector3.zero
+    local speed = tonumber(projSpeed) or 600
+    if speed <= 1 then speed = 600 end
+    local accel = (typeof(gravityVec) == "Vector3") and gravityVec or Vector3.zero
+    local rel = targetPos - origin
+    if rel.Magnitude < 0.001 then
+        return Vector3.new(0, 0, -1), targetPos
+    end
+
+    local t = M.clamp(rel.Magnitude / speed, 0.001, 15)
+    for _ = 1, 10 do
+        local q = rel + vel * t - accel * (0.5 * t * t)
+        local qLen = q.Magnitude
+        if qLen < 0.001 then break end
+        local err = qLen - speed * t
+        if M.abs(err) < 0.05 then
+            return q / qLen, origin + q
+        end
+        local deriv = q:Dot(vel - accel * t) / qLen - speed
+        if M.abs(deriv) < 0.001 then break end
+        local nextT = t - err / deriv
+        if nextT <= 0 or nextT > 15 then break end
+        t = nextT
+    end
+
+    local q = rel + vel * t - accel * (0.5 * t * t)
+    if q.Magnitude > 0.001 then
+        return q.Unit, origin + q
+    end
+    local fallbackPred = targetPos + vel * M.clamp(rel.Magnitude / speed, 0.01, 0.45)
+    return (fallbackPred - origin).Unit, fallbackPred
+end
+
+local function worldToScreenInf(cam, worldPos)
+    local p = cam:WorldToViewportPoint(worldPos)
+    if p.Z <= 0 then
+        return p, false
+    end
+    local vp = cam.ViewportSize
+    return p, (p.X >= 0 and p.X <= vp.X and p.Y >= 0 and p.Y <= vp.Y)
 end
 
 local VEHICLE_CONTAINER_NAMES = {
@@ -2811,6 +2874,7 @@ local function getLocalVehicleAndSeat()
             return myVeh, seat
         end
     end
+    -- Fallback 1: custom welded minigun / gunner / turret / submarine / ship seats where SeatPart may be nil
     local root = (myEntry and myEntry.root and myEntry.root.Parent == char and myEntry.root) or (char and char:FindFirstChild("HumanoidRootPart"))
     if root then
         local okW, rootPart = pcall(root.GetRootPart, root)
@@ -2821,6 +2885,7 @@ local function getLocalVehicleAndSeat()
             end
         end
     end
+    -- Fallback 2: camera-controlled remote turrets, submarine periscopes, drones, AC-130 gunship optics, ship turrets
     local cam = workspace.CurrentCamera
     local subj = cam and cam.CameraSubject
     if subj and subj:IsA("BasePart") and (not char or not subj:IsDescendantOf(char)) then
@@ -2967,6 +3032,32 @@ local function isPointOverHubWindow(x, y)
     return x >= pos.X and x <= (pos.X + sz.X) and y >= (pos.Y - 36) and y <= (pos.Y + sz.Y + 36)
 end
 
+local function isNearCenterOrCursor(cam, x, y)
+    local center1 = Vector2.zero
+    local vp = cam.ViewportSize
+    local center2 = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+    local mouseLoc = UIS:GetMouseLocation()
+    if UIS.TouchEnabled or UIS.MouseBehavior == Enum.MouseBehavior.LockCenter then
+        center1 = center2
+    else
+        center1 = mouseLoc
+    end
+    local inset = Vector2.zero
+    pcall(function()
+        if GuiService then
+            inset = GuiService:GetGuiInset()
+        end
+    end)
+    local center3 = mouseLoc - inset
+    for _, c in ipairs({center1, center2, mouseLoc, center3}) do
+        local dx, dy = x - c.X, y - c.Y
+        if (dx * dx + dy * dy) <= 7225 then
+            return true
+        end
+    end
+    return false
+end
+
 local function isWindowOrPassPart(inst, inEnemyVeh)
     if not inst or not inst:IsA("BasePart") then
         return false
@@ -3011,6 +3102,10 @@ local function isWindowOrPassPart(inst, inEnemyVeh)
 end
 
 do
+    -- CLEAN VEHICLE / TANK / HELI / PLANE / SHIP / SUBMARINE / MINIGUN MOD ENGINE (v20)
+    -- Strictly Fire Rate, Bullet Speed & Max Range. 100% real damage, 100% reversible, zero gun/item code.
+
+    -- First: restore & wipe any vaults left behind by earlier script versions in the same server
     for _, oldVaultKey in ipairs({
         "__YUI_GUNMODS_VAULTS",
         "__YUI_VEHMODS_VAULTS_V17",
@@ -3054,7 +3149,7 @@ do
     local vaults = Env.__YUI_VEHMODS_VAULTS_V20
     if type(vaults) ~= "table" then
         vaults = {
-            TableVault = {},
+            TableVault = {}, -- Strong map so GC can NEVER drop an original value before revert
             ValueVault = {},
             AttrVault  = {},
         }
@@ -3065,13 +3160,13 @@ do
     local AttrVault  = vaults.AttrVault
 
     local WeaponTablesSet = setmetatable({}, {__mode = "k"})
-    local WeaponTablesList = {}
-    local VehWeaponProfiles = setmetatable({}, {__mode = "k"})
+    local WeaponTablesList = {} -- entries: {tbl = t, wKind = "explosive"|"mg"|"rocket", veh = model, origSpeed = num|nil}
+    local VehWeaponProfiles = setmetatable({}, {__mode = "k"}) -- vehModel -> list of {wKind, origSpeed}
     local watcherConns = {}
     local vehModOpGen = 0
     local ModStats = {tablesTracked = 0, keysPatched = 0, gcTables = 0, acCalls = 0, acSilent = 0, sanitizedSends = 0}
-    local TurretStockStats = setmetatable({}, {__mode = "k"})
-    local StrykerSkippedTables = setmetatable({}, {__mode = "k"})
+    local TurretStockStats = setmetatable({}, {__mode = "k"}) -- turretModel/moduleParent -> {FireRate=orig, BulletSpeed=orig, ...}
+    local StrykerSkippedTables = setmetatable({}, {__mode = "k"}) -- NEVER touch Fire Rate on any Stryker!
     GunMods.Stats = ModStats
     GunMods.TableVault = TableVault
     GunMods.TurretStockStats = TurretStockStats
@@ -3132,6 +3227,7 @@ do
             end
         end
         local rec = M.fmtStr("%s:%s(%s)", tostring(rName), tostring(method), table.concat(parts, ", "))
+        -- Keep noisy TurretAim out of the 10-slot combat log so real bullet/rocket/hit remotes stay visible!
         if rl == "turretaim" or rl:find("turretaim", 1, true) then
             GunMods.LastTurretAimSig = rec
             return
@@ -3174,7 +3270,9 @@ do
         return existing
     end
 
+    -- Safe non-namecall precacher: called when entering a vehicle or scanning base turrets (NEVER inside __namecall!)
     local PrecachedVehicles = setmetatable({}, {__mode = "k"})
+    -- Capture stock stats ONLY on exact turret model (modInst.Parent) — NEVER parent p2 (prevents cross-turret stat mismatch!)
     local function captureTurretHierarchyStock(modInst, tbl, _rootModel)
         if not (modInst and type(tbl) == "table") then return end
         local p1 = modInst.Parent
@@ -3201,6 +3299,7 @@ do
         end
     end
 
+    -- Pure-Lua O(1) lookup ONLY (safe inside __namecall: ZERO Roblox method calls, ZERO require!)
     function GunMods.getTurretStockStats(turretInst)
         if turretInst == nil then return nil end
         return TurretStockStats[turretInst]
@@ -3216,6 +3315,7 @@ do
             end
         end
 
+        -- 1. Restore any TableVault-tracked originals
         local bv = TableVault[tbl]
         if bv then
             for rk, rec in pairs(bv) do
@@ -3227,6 +3327,7 @@ do
             end
         end
 
+        -- 2. Restore by turret stock stats (catches freshly constructed/cloned tables like RegisterTurretHit arg5!)
         if stockMap then
             for sk, sv in pairs(stockMap) do
                 local cur = rawget(tbl, sk)
@@ -3238,6 +3339,7 @@ do
             end
         end
 
+        -- 3. Recurse 1 level into nested tables
         if depth < 1 then
             for tk, tv in pairs(tbl) do
                 if type(tv) == "table" then
@@ -3254,6 +3356,8 @@ do
         return changed and clone or tbl, changed
     end
 
+    -- Exact-turret pure-Lua remote table sanitizer (ZERO Roblox method calls — 100% safe inside __namecall!).
+    -- Restores arg5.FireRate / BulletSpeed / BulletDrop / BulletSpread ONLY for the exact turret model (args[1])!
     function GunMods.sanitizeRemoteArgs(args, nArgs, rName)
         if nArgs <= 0 then return false end
         local rl = type(rName) == "string" and rName:lower() or ""
@@ -3353,6 +3457,7 @@ do
             StrykerSkippedTables[tbl] = true
             return true
         end
+        -- Signature safeguard for getgc(true) tables belonging to Stryker M-SHORAD
         local trig = rawget(tbl, "Trigger")
         if type(trig) == "table" and rawget(trig, 1) == "Mid Turret" then
             StrykerSkippedTables[tbl] = true
@@ -3396,6 +3501,8 @@ do
         end
         return rpm, sps, delay
     end
+
+    -- Bullet Speed mod removed cleanly
 
     local function ensureVehicleWeaponProfiles(myVeh)
         if not (myVeh and myVeh.Parent) then return nil end
@@ -3513,21 +3620,21 @@ do
                     if setreadonly then pcall(setreadonly, tbl, false) end
                 end
                 if not (table and table.isfrozen and table.isfrozen(tbl)) then
-                    local bak = RocketTurnVault[tbl]
-                    for _, tk in ipairs({"WireTurnSpeed", "TurnSpeed"}) do
-                        local cur = rawget(tbl, tk)
-                        if type(cur) == "number" and cur > 0 and cur < 500 then
-                            if not bak then bak = {}; RocketTurnVault[tbl] = bak end
-                            if bak[tk] == nil then bak[tk] = cur end
-                            pcall(function() tbl[tk] = 500 end)
-                        end
-                    end
-                    local tmd = rawget(tbl, "TargetMaxDistance")
-                    if type(tmd) == "number" and tmd > 0 and tmd < 4000 then
+                local bak = RocketTurnVault[tbl]
+                for _, tk in ipairs({"WireTurnSpeed", "TurnSpeed"}) do
+                    local cur = rawget(tbl, tk)
+                    if type(cur) == "number" and cur > 0 and cur < 500 then
                         if not bak then bak = {}; RocketTurnVault[tbl] = bak end
-                        if bak.TargetMaxDistance == nil then bak.TargetMaxDistance = tmd end
-                        pcall(function() tbl.TargetMaxDistance = 4000 end)
+                        if bak[tk] == nil then bak[tk] = cur end
+                        pcall(function() tbl[tk] = 500 end)
                     end
+                end
+                local tmd = rawget(tbl, "TargetMaxDistance")
+                if type(tmd) == "number" and tmd > 0 and tmd < 4000 then
+                    if not bak then bak = {}; RocketTurnVault[tbl] = bak end
+                    if bak.TargetMaxDistance == nil then bak.TargetMaxDistance = tmd end
+                    pcall(function() tbl.TargetMaxDistance = 4000 end)
+                end
                 end
             end
         end
@@ -3681,6 +3788,7 @@ do
             return nil, nil
         end
         if kl == "cooldowntime" or kl == "overheatcount" or kl == "overheatincrement" or kl == "regendelay" then
+            -- Never mutate overheat/cooldown keys (keeps client & server overheat counters 100% synced!)
             return nil, nil
         elseif kl == "bulletspread" then
             return "firerate", "spread"
@@ -3705,6 +3813,7 @@ do
                 return nil
             end
             if mode == "spread" then
+                -- Tight laser spread while arg5 sanitization preserves stock table on server
                 return 0.02
             end
             local _, _, desiredDelay = GunMods.getFireRates()
@@ -3722,6 +3831,11 @@ do
                     origDelay = 60 / origVal; unitKind = "rpm"
                 end
             end
+            -- Real-Damage Fire Rate Calibration (Stryker 100% skipped, single-shot 100mm/120mm+ skipped!):
+            --   • BMPT Terminator 30mm Autocannon & Explosive MGs (wKind == "explosive", < 900 RPM): 1.20x stock RPM (325 -> 390 RPM, 100% real damage!)
+            --   • C-RAM / Rotary (>= 900 RPM, e.g. CRAM 1000): 1.25x stock RPM (1000 -> 1250 RPM)
+            --   • Multi-Rocket Pods (wKind == "rocket", e.g. BMPT 140): 1.22x stock RPM (140 -> 171 RPM)
+            --   • Machine Guns (wKind == "mg", e.g. Coax MG 625, Humvee/Heli/Boat MGs): 2.20x stock RPM (625 -> 1375 RPM)
             local origRpm = 60 / origDelay
             local desiredRpm = 60 / M.max(0.008, desiredDelay)
             local mult
@@ -3758,6 +3872,8 @@ do
         "howitzer", "artillery", "railgun", "main cannon", "tank cannon", "mortar",
     }
 
+    -- Skips ONLY genuine single-shot / single-ammo heavy tank cannons (100mm, 120mm, 125mm, etc.)!
+    -- NEVER skips machine guns, explosive machine guns, autocannons, coax MGs, miniguns, C-RAM, or multi-rocket pods!
     local function isSingleShotWeaponTable(tbl, wKind, inst)
         if type(tbl) ~= "table" then return false end
         local bv = TableVault[tbl]
@@ -3769,6 +3885,7 @@ do
             return (type(v) == "number") and v or nil
         end
 
+        -- Build module hierarchy name string (e.g. "Explosive MG.Settings" vs "120mm Cannon.Settings")
         local nameChain = ""
         if typeof(inst) == "Instance" then
             local parts = {inst.Name}
@@ -3783,6 +3900,7 @@ do
             nameChain = (" " .. table.concat(parts, " ") .. " "):lower()
         end
 
+        -- 1. EXPLICIT ALLOWLIST: Machine guns, explosive MGs, autocannons, 20-40mm, miniguns, C-RAM are NEVER skipped!
         if nameChain ~= "" then
             for _, kw in ipairs(MG_ALLOW_KW) do
                 if nameChain:find(kw, 1, true) then
@@ -3791,6 +3909,7 @@ do
             end
         end
 
+        -- 2. MULTI-SHOT / HIGH-AMMO ALLOWLIST: Any weapon that fires 3+ shots before overheat/reload is NEVER single-shot!
         local ohCount = getStockNum("OverheatCount")
         local ohInc = getStockNum("OverheatIncrement")
         if ohCount and ohCount >= 3 then
@@ -3812,10 +3931,12 @@ do
             return false
         end
 
+        -- 3. TRUE SINGLE-SHOT / SINGLE-AMMO TANK CANNON DETECTION:
         if rawget(tbl, "SingleShot") == true or rawget(tbl, "SingleFire") == true or rawget(tbl, "OneShot") == true then
             return true
         end
 
+        -- Explicit 1-shot ammo / 1-shot overheat / 1-shot shell capacity
         for _, capKey in ipairs({
             "Ammo", "MaxAmmo", "MagSize", "MagazineSize", "ClipSize",
             "Shells", "MaxShells", "ShotsBeforeReload", "OverheatCount",
@@ -3827,10 +3948,12 @@ do
             end
         end
 
+        -- Overheat fills 100% on a single shot (e.g. OverheatCount == OverheatIncrement)
         if ohCount and ohInc and ohInc > 0 and (ohCount / ohInc) <= 1.25 then
             return true
         end
 
+        -- Heavy tank cannon caliber/name (100mm, 105mm, 120mm, 125mm, 152mm, 155mm, artillery, howitzer, etc.)
         if nameChain ~= "" then
             for _, kw in ipairs(HEAVY_TANK_CANNON_KW) do
                 if nameChain:find(kw, 1, true) then
@@ -3839,6 +3962,8 @@ do
             end
         end
 
+        -- True single-shell tank reload cadence ONLY (<= 35 RPM, i.e. >= 1.71s per single shell like Abrams/T-90/Leopard!)
+        -- Note: Explosive machine guns & autocannons fire far faster than 35 RPM and are NEVER caught here!
         local stockRpm = nil
         local fr = getStockNum("FireRate") or getStockNum("RPM") or getStockNum("RoundsPerMinute") or getStockNum("RateOfFire")
         if fr and fr > 0 then
@@ -3870,6 +3995,7 @@ do
                 if cat then
                     local bv = TableVault[tbl]
                     if cat == "firerate" and skipFireRate then
+                        -- Guarantee single-shot tank cannons (100mm/120mm/etc.) remain 100% stock
                         if bv and bv[k] and bv[k].orig ~= nil then
                             pcall(function() tbl[k] = bv[k].orig end)
                             bv[k] = nil
@@ -4057,6 +4183,7 @@ do
             or (type(rawget(tbl, "BulletSpeed")) == "number")
             or (type(rawget(tbl, "velocity")) == "number")
         if not hasRateOrSpeed then return false end
+        -- Reject runtime controller / turret object tables (which hold functions or RBXScriptConnections)
         for _, v in pairs(tbl) do
             local tv = typeof(v)
             if tv == "function" or tv == "RBXScriptConnection" or tv == "thread" then
@@ -4104,6 +4231,7 @@ do
         ModStats.gcTables = hits
     end
 
+    -- Pre-mark every Stryker / M-SHORAD weapon table BEFORE GC scanning so NO Stryker fire rate is ever touched!
     local function markExcludedVehicleTables()
         local function markTree(vehModel)
             if not (vehModel and vehModel.Parent and isStrykerInstance(vehModel)) then return end
@@ -4149,6 +4277,7 @@ do
             patchVehicleTree(myVeh)
         end
 
+        -- Also patch local handheld gun Tools in Character & Backpack
         for _, box in ipairs({Player.Character, Player:FindFirstChildOfClass("Backpack")}) do
             if box and box.Parent then
                 for _, item in ipairs(box:GetChildren()) do
@@ -4272,6 +4401,7 @@ do
         end
 
         local ok1, ver1 = tryWriteAll(payload)
+        -- If getclipboard exists and multiline failed to stick on Android JNI, auto-retry in 1-line mode!
         if getClipFn and not ver1 and not forceSingleLine then
             local compact = GunMods.sanitizeAscii(text, true)
             local ok2, ver2 = tryWriteAll(compact)
@@ -4300,8 +4430,8 @@ do
     end
 
     function GunMods.buildDiagnosticDump()
-        local out = {"=== YUI HUB WAR TYCOON VEHICLE & CRAM DUMP v48 ==="}
-        local compactParts = {"YUI_DUMP_v48"}
+        local out = {"=== YUI HUB WAR TYCOON VEHICLE & CRAM DUMP v47 ==="}
+        local compactParts = {"YUI_DUMP_v47"}
         local function addLine(s) out[#out + 1] = tostring(s) end
 
         pcall(function()
@@ -4309,11 +4439,10 @@ do
                 Core.ExecutorName, tostring(type(hookfunction) == "function"),
                 tostring(type(setclipboard) == "function" or type(toclipboard) == "function"),
                 tostring(Config.GunFireRateEnabled), formatFovValue(Config.GunFireRateValue))
-            local h2 = M.fmtStr("VehMods: tracked=%d gcTbl=%d keys=%d san=%d | AC=%d silent=%d | Silent=%s AimLock=%s(%d) WB=%s FOV=%s AutoAim=%s RocketRedir=%d RktHit=%d AimRedir=%d HitRedir=%d",
+            local h2 = M.fmtStr("VehMods: tracked=%d gcTbl=%d keys=%d san=%d | AC=%d silent=%d | Silent=%s WB=%s FOV=%s AutoAim=%s RocketRedir=%d RktHit=%d AimRedir=%d HitRedir=%d",
                 ModStats.tablesTracked, ModStats.gcTables, ModStats.keysPatched, ModStats.sanitizedSends,
                 ModStats.acCalls, ModStats.acSilent,
-                tostring(Env.sneeky_silent_aim), tostring(Env.sneeky_aim_lock), M.floor(tonumber(Env.sneeky_aim_stickiness) or 0),
-                tostring(Env.sneeky_wallbang), formatFovValue(Env.sneeky_fov_size),
+                tostring(Env.sneeky_silent_aim), tostring(Env.sneeky_wallbang), formatFovValue(Env.sneeky_fov_size),
                 tostring(Env.sneeky_legacy_mm), RocketProxyStats.redirects, RocketProxyStats.rocketHitRedirs,
                 RocketProxyStats.turretAimRedirs, RocketProxyStats.turretHitRedirs)
             addLine(h1)
@@ -4374,6 +4503,7 @@ do
                 addLine(vLine)
                 compactParts[#compactParts + 1] = vLine
                 dumpModelModules(myVeh, "Mod", 10)
+                -- Ground Vehicle Speed removed
             else
                 addLine("Vehicle: NONE (sit in a vehicle/tank/heli/plane/ship/sub/cram first)")
                 compactParts[#compactParts + 1] = "Vehicle: NONE"
@@ -4443,6 +4573,7 @@ do
             end))
         end
 
+        -- Watch local tycoon PurchasedObjects so newly purchased/respawned C-RAM & base turrets patch automatically
         local myTycoon = getLocalTycoonModel()
         local myPO = myTycoon and myTycoon:FindFirstChild("PurchasedObjects")
         if myPO then
@@ -4504,7 +4635,6 @@ do
         end))
     end
 end
-
 local rp = RaycastParams.new()
 rp.FilterType = Enum.RaycastFilterType.Exclude
 rp.IgnoreWater = true
@@ -4512,6 +4642,7 @@ rp.IgnoreWater = true
 local MAX_RAY_SEG = 14500
 local cachedFilterList = {}
 local lastFilterRefresh = -100
+local cachedTargetPart, cachedTargetPos, cachedTargetPlayer, cachedTargetChar, cachedTargetMode, cachedTargetVeh, cachedTargetT, cachedTargetOrigin = nil, nil, nil, nil, nil, nil, -100, nil
 
 local function raycastInfinite(origin, targetPos, params)
     local delta = targetPos - origin
@@ -4590,10 +4721,158 @@ local function isHitOnSeatedVehicle(hitInst, targetChar, enemyVeh)
     return false
 end
 
+local function evaluateEnemyExposure(origin, aimPart, targetChar, entry, allowMapWallbang)
+    local localChar = Player.Character
+    if not (localChar and aimPart) then
+        return false, nil, nil, nil
+    end
+
+    local targetPos = aimPart.Position
+    local dirVec = targetPos - origin
+    local dist = dirVec.Magnitude
+    if dist <= 0.05 then
+        return true, aimPart, "HEAD", nil
+    end
+    local unitDir = dirVec / dist
+
+    if #ActiveShieldParts > 0 then
+        local validShields = {}
+        for i = 1, #ActiveShieldParts do
+            local sp = ActiveShieldParts[i]
+            if isActiveBaseShieldBarrier(sp) then
+                validShields[#validShields + 1] = sp
+            end
+        end
+        if #validShields > 0 then
+            shieldRp.FilterDescendantsInstances = validShields
+            local sHit = raycastInfinite(origin, targetPos, shieldRp)
+            if sHit and isActiveBaseShieldBarrier(sHit.Instance) and (not targetChar or not sHit.Instance:IsDescendantOf(targetChar)) then
+                return false, nil, nil, nil
+            end
+        end
+    end
+
+    local hum = entry and entry.hum
+    local seat = hum and hum.SeatPart
+    local enemyVeh = nil
+    if seat and seat:IsA("BasePart") then
+        enemyVeh = getVehicleModelFromPart(seat, targetChar)
+    elseif targetChar and targetChar.Parent and targetChar.Parent ~= workspace then
+        enemyVeh = getVehicleModelFromPart(targetChar.Parent, targetChar)
+    end
+
+    if enemyVeh then
+        if allowMapWallbang then
+            local vehOnlyParams = RaycastParams.new()
+            vehOnlyParams.FilterType = Enum.RaycastFilterType.Include
+            vehOnlyParams.FilterDescendantsInstances = targetChar and {enemyVeh, targetChar} or {enemyVeh}
+            vehOnlyParams.IgnoreWater = true
+
+            local curOrigin = origin
+            for _ = 1, 12 do
+                if (targetPos - curOrigin):Dot(unitDir) <= 0.1 then
+                    return true, aimPart, "HEAD", enemyVeh
+                end
+                local hit = raycastInfinite(curOrigin, targetPos, vehOnlyParams)
+                if not hit or (targetChar and hit.Instance:IsDescendantOf(targetChar)) then
+                    return true, aimPart, "HEAD", enemyVeh
+                end
+                if isWindowOrPassPart(hit.Instance, true) then
+                    curOrigin = hit.Position + unitDir * 0.12
+                else
+                    return true, hit.Instance, "VEHICLE", enemyVeh
+                end
+            end
+            return true, aimPart, "HEAD", enemyVeh
+        else
+            refreshRayFilter(localChar)
+            local curOrigin = origin
+            for _ = 1, 12 do
+                if (targetPos - curOrigin):Dot(unitDir) <= 0.1 then
+                    return true, aimPart, "HEAD", enemyVeh
+                end
+                local hit = raycastInfinite(curOrigin, targetPos, rp)
+                if not hit or (targetChar and hit.Instance:IsDescendantOf(targetChar)) then
+                    return true, aimPart, "HEAD", enemyVeh
+                end
+                if isActiveBaseShieldBarrier(hit.Instance) then
+                    return false, nil, nil, nil
+                end
+                local inVeh = isHitOnSeatedVehicle(hit.Instance, targetChar, enemyVeh)
+                if isWindowOrPassPart(hit.Instance, inVeh) then
+                    curOrigin = hit.Position + unitDir * 0.12
+                elseif inVeh then
+                    return true, hit.Instance, "VEHICLE", enemyVeh
+                else
+                    if Env.sneeky_wallcheck then
+                        return false, nil, nil, nil
+                    end
+                    -- Wallcheck OFF & Wallbang OFF behind map wall: check whether vehicle has enclosed armor
+                    local vehOnlyParams = RaycastParams.new()
+                    vehOnlyParams.FilterType = Enum.RaycastFilterType.Include
+                    vehOnlyParams.FilterDescendantsInstances = targetChar and {enemyVeh, targetChar} or {enemyVeh}
+                    vehOnlyParams.IgnoreWater = true
+                    local vehOrigin = origin
+                    for _ = 1, 10 do
+                        if (targetPos - vehOrigin):Dot(unitDir) <= 0.1 then
+                            return true, aimPart, "HEAD_BLOCKED", enemyVeh
+                        end
+                        local vHit = raycastInfinite(vehOrigin, targetPos, vehOnlyParams)
+                        if not vHit or (targetChar and vHit.Instance:IsDescendantOf(targetChar)) then
+                            return true, aimPart, "HEAD_BLOCKED", enemyVeh
+                        end
+                        if isWindowOrPassPart(vHit.Instance, true) then
+                            vehOrigin = vHit.Position + unitDir * 0.12
+                        else
+                            return true, vHit.Instance, "VEHICLE_BLOCKED", enemyVeh
+                        end
+                    end
+                    return true, aimPart, "HEAD_BLOCKED", enemyVeh
+                end
+            end
+            return true, aimPart, "HEAD", enemyVeh
+        end
+    end
+
+    if allowMapWallbang then
+        return true, aimPart, "HEAD", nil
+    end
+
+    refreshRayFilter(localChar)
+    local curOrigin = origin
+    for _ = 1, 8 do
+        if (targetPos - curOrigin):Dot(unitDir) <= 0.1 then
+            return true, aimPart, "HEAD", nil
+        end
+        local hit = raycastInfinite(curOrigin, targetPos, rp)
+        if not hit or (targetChar and hit.Instance:IsDescendantOf(targetChar)) then
+            return true, aimPart, "HEAD", nil
+        end
+        if isActiveBaseShieldBarrier(hit.Instance) then
+            return false, nil, nil, nil
+        end
+        if isWindowOrPassPart(hit.Instance, false) then
+            curOrigin = hit.Position + unitDir * 0.12
+        else
+            if Env.sneeky_wallcheck then
+                return false, nil, nil, nil
+            end
+            return true, aimPart, "HEAD_BLOCKED", nil
+        end
+    end
+    return true, aimPart, "HEAD", nil
+end
+
+local function isVisible(part, origin)
+    local okVis = evaluateEnemyExposure(origin, part, part and part.Parent, nil, false)
+    return okVis
+end
+
 local lastVpX, lastVpY, cachedCenterVec = -1, -1, Vector2.new(0, 0)
 local function getAimScreenCenter(cam)
-    local isMobile = UIS.TouchEnabled and not UIS.KeyboardEnabled and not UIS.MouseEnabled
-    if isMobile or UIS.TouchEnabled or UIS.MouseBehavior == Enum.MouseBehavior.LockCenter then
+    local isPureTouch = UIS.TouchEnabled and not UIS.MouseEnabled
+    local lockedMouse = (UIS.MouseBehavior == Enum.MouseBehavior.LockCenter or UIS.MouseBehavior == Enum.MouseBehavior.LockCurrentPosition)
+    if isPureTouch or lockedMouse or Env.sneeky_aimbot then
         local vp = cam.ViewportSize
         if vp.X ~= lastVpX or vp.Y ~= lastVpY then
             lastVpX = vp.X
@@ -4643,12 +4922,16 @@ local function getEnemyVehicleModel(char, entry)
     return nil
 end
 
+-- Resolves whether to headshot enemy directly (on foot, penetrable vehicle window, or Wallbang ON)
+-- or hit the enemy's vehicle/plane/heli first (solid armor when Wallbang is OFF).
 local function resolveTargetHitMode(origin, headPart, targetChar, entry)
     local localChar = Player.Character
     if not (localChar and headPart and headPart.Parent) then
         return false, nil, nil, nil, false
     end
 
+    -- Wallbang ON: 100% guaranteed direct HEADSHOT regardless of vehicle, tank, jet, heli, wall, shield or terrain!
+    -- Completely ignores the hit-vehicle-first rule and forces Head.CanQuery = true for enclosed riders.
     if Env.sneeky_wallbang then
         if not headPart.CanQuery then
             pcall(function() headPart.CanQuery = true end)
@@ -4657,6 +4940,7 @@ local function resolveTargetHitMode(origin, headPart, targetChar, entry)
     end
 
     local enemyVeh = getEnemyVehicleModel(targetChar, entry)
+
     local targetPos = headPart.Position
     local dirVec = targetPos - origin
     local dist = dirVec.Magnitude
@@ -4671,6 +4955,7 @@ local function resolveTargetHitMode(origin, headPart, targetChar, entry)
 
     refreshRayFilter(localChar)
 
+    -- Enemy inside a vehicle / plane / heli / boat / tank
     if enemyVeh then
         local curOrigin = origin
         local passedWindow = false
@@ -4694,11 +4979,14 @@ local function resolveTargetHitMode(origin, headPart, targetChar, entry)
                 if inVeh then passedWindow = true end
                 curOrigin = hit.Position + unitDir * 0.12
             elseif inVeh then
+                -- Solid vehicle armor blocking the enemy's head -> hit the vehicle first!
                 return true, hit.Instance, "VEHICLE", enemyVeh, false
             else
+                -- Map wall in front of the vehicle
                 if Env.sneeky_wallcheck then
                     return false, nil, nil, nil, false
                 end
+                -- Wallcheck OFF: check the vehicle hull itself (penetrable window -> Head, solid armor -> Vehicle)
                 local vehOnlyParams = RaycastParams.new()
                 vehOnlyParams.FilterType = Enum.RaycastFilterType.Include
                 vehOnlyParams.FilterDescendantsInstances = targetChar and {enemyVeh, targetChar} or {enemyVeh}
@@ -4726,6 +5014,7 @@ local function resolveTargetHitMode(origin, headPart, targetChar, entry)
         return true, headPart, "HEAD", enemyVeh, passedWindow
     end
 
+    -- Enemy on foot: ALWAYS Headshot
     if not Env.sneeky_wallcheck then
         return true, headPart, "HEAD", nil, false
     end
@@ -4832,6 +5121,7 @@ local function isSubmarineModel(model, hintCat)
     if ml:find("sub", 1, true) and not ml:find("substation", 1, true) and not ml:find("subway", 1, true) then
         return true
     end
+    -- Structural fallback: catches ANY submarine class/name in War Tycoon (even inside Boat/Ship/Naval Workspace!)
     if pl:find("boat", 1, true) or pl:find("ship", 1, true) or pl:find("naval", 1, true)
         or pl:find("water", 1, true) or pl:find("sea", 1, true) or pl:find("veh", 1, true)
         or pl == "game systems" or pl == "workspace" then
@@ -4884,10 +5174,12 @@ local function isDroneModel(model, hintCat)
     if pl:find("rc", 1, true) and (pl:find("workspace", 1, true) or pl == "rc") then
         return true
     end
+    -- Structural fallback: catches custom/renamed drones inside Game Systems / Aircraft / Heli / Workspace
     if pl == "game systems" or pl == "workspace" or pl:find("air", 1, true) or pl:find("heli", 1, true)
         or pl:find("plane", 1, true) or pl:find("killstreak", 1, true) then
         local cached = SubScanCfg.droneCache[model]
         if cached ~= nil then return cached end
+        -- Skip manned vehicles that have an actual seated player
         local hasSeatedPlr = false
         for _, d in ipairs(model:GetDescendants()) do
             if (d:IsA("Seat") or d:IsA("VehicleSeat")) and d.Occupant ~= nil then
@@ -4920,6 +5212,7 @@ local function isDroneModel(model, hintCat)
     return false
 end
 
+-- Detects Submarines, AC-130 Gunships, and ALL Drones/UAVs across Game Systems & workspace!
 local function classifySubOrAC130(model, hintCat)
     if not (model and model.Parent and model:IsA("Model")) then return nil end
     local p = model.Parent
@@ -4992,6 +5285,7 @@ local function isModelOwnedByLocalPlayer(model, myVeh)
         end
         return false
     end
+    -- Also catch player-named drones like "PlayerName's Drone" or "Drone_PlayerName"
     if myName and myName ~= "" and model.Name:lower():find(myName:lower(), 1, true) then
         return true
     end
@@ -5128,6 +5422,7 @@ local function refreshSubAndAC130List()
         end
     end
 
+    -- 1. Live VehicleESP tracked models
     local vesTracked = Runtime.VehicleESP and Runtime.VehicleESP.Tracked
     if type(vesTracked) == "table" then
         for m, hintCat in pairs(vesTracked) do
@@ -5135,6 +5430,7 @@ local function refreshSubAndAC130List()
         end
     end
 
+    -- 2. Scan ALL non-debris folders & models inside Game Systems (catches Submarines regardless of folder name!)
     local gs = workspace:FindFirstChild("Game Systems")
     if gs then
         for _, ch in ipairs(gs:GetChildren()) do
@@ -5166,6 +5462,7 @@ local function refreshSubAndAC130List()
         end
     end
 
+    -- 3. Scan top-level workspace for directly-spawned AC-130 Gunships, Drones/UAVs, or Submarines
     for _, ch in ipairs(workspace:GetChildren()) do
         if ch:IsA("Model") then
             tryAdd(ch, nil)
@@ -5269,6 +5566,7 @@ local function resolveVehicleTargetVisibility(origin, aimPart, vehModel, vCat)
         elseif isWindowOrPassPart(hit.Instance, false) then
             curOrigin = hit.Position + unitDir * 0.12
         elseif vCat == "Submarine" and (hit.Material == Enum.Material.Water or hit.Instance:IsA("Terrain")) and hit.Position.Y <= 12 then
+            -- Submerged submarines lie below water/ocean level: allow lock cleanly!
             return true, aimPart
         else
             return false, nil
@@ -5277,504 +5575,169 @@ local function resolveVehicleTargetVisibility(origin, aimPart, vehModel, vCat)
     return true, aimPart
 end
 
-----------------------------------------------------------------
--- Gun / Weapon Aim Lock + Easy Target Switching + 0-100 Stickiness
-----------------------------------------------------------------
-do
-    local St = AimLockModule.State
+-- Unified Advanced Target Selector (Enemy Players + Remote/Unmanned Submarines + AC-130 Gunships):
+--   - Wallbang ON: 100% direct HEADSHOT on any enemy player regardless of vehicle, armor, wall, base shield, or cover
+--   - True 360-degree targeting when FOV == inf (works for both infantry Silent Aim & vehicles!)
+--   - Multi-point FOV detection (Head -> Root -> Enemy Vehicle Pivot) so riders inside tanks/jets/helis lock cleanly onto Head
+--   - StreamingEnabled auto-stream assist + multi-origin cover-clip fallback when Wallbang OFF
+local BF_PLACE_IDS = {
+    [2753915549] = true, -- First Sea
+    [4442272183] = true, -- Second Sea
+    [7449423635] = true, -- Third Sea
+}
 
-    local function getDesiredAimPartForChar(char, entry)
-        if not (char and char.Parent) then return nil end
-        if Env.sneeky_aim_lock_part == "Torso" then
-            return char:FindFirstChild("UpperTorso")
-                or char:FindFirstChild("Torso")
-                or (entry and entry.root and entry.root.Parent == char and entry.root)
-                or (entry and entry.head and entry.head.Parent == char and entry.head)
-                or char:FindFirstChild("Head")
-                or char.PrimaryPart
-        end
-        return (entry and entry.head and entry.head.Parent == char and entry.head)
-            or char:FindFirstChild("Head")
-            or (entry and entry.root and entry.root.Parent == char and entry.root)
-            or char:FindFirstChild("UpperTorso")
-            or char:FindFirstChild("Torso")
-            or char.PrimaryPart
+function Core.isBloxFruits()
+    local bf = Runtime.BloxFruits
+    local now = M.clock()
+    if bf.detected ~= nil and (now - bf.lastDetectT) < 5.0 then
+        return bf.detected
     end
-
-    function AimLockModule.notifyUi()
-        if type(St.onStatusSync) == "function" then
-            pcall(St.onStatusSync)
-        end
-        if St.hudLabel and St.hudLabel.Parent then
-            local wantText
-            local wantCol
-            if St.currentPart and St.currentPart.Parent then
-                local prefix = St.pinnedKind and "🔒 " or "🎯 "
-                wantText = prefix .. St.currentLabel
-                wantCol = St.pinnedKind and Theme.CyberCyan or Theme.Green
-            else
-                wantText = St.pinnedKind and ("🔒 " .. St.currentLabel) or "🎯 Auto (No Target)"
-                wantCol = Theme.Muted
-            end
-            if St.lastHudText ~= wantText then
-                St.lastHudText = wantText
-                St.hudLabel.Text = wantText
-            end
-            if St.lastHudColor ~= wantCol then
-                St.lastHudColor = wantCol
-                St.hudLabel.TextColor3 = wantCol
-            end
-        end
-        if St.hudFrame and St.hudFrame.Parent then
-            local shouldShow = (Config.Active == true) and (Env.sneeky_aim_lock == true) and (Env.sneeky_aim_lock_hud == true)
-            if St.hudFrame.Visible ~= shouldShow then
-                St.hudFrame.Visible = shouldShow
-            end
-        end
-    end
-
-    function AimLockModule.clearPin()
-        St.pinnedKind = nil
-        St.pinnedPlayer = nil
-        St.pinnedVeh = nil
-        St.currentLabel = "Auto (Nearest in FOV)"
-        AimLockModule.notifyUi()
-    end
-
-    function AimLockModule.getPinnedTarget(origin, bypassVisibility)
-        if not (Config.Active and Env.sneeky_aim_lock and St.pinnedKind) then
-            return nil
-        end
-        local cam = workspace.CurrentCamera
-        origin = origin or (cam and cam.CFrame.Position) or Vector3.zero
-
-        if St.pinnedKind == "Player" then
-            local plr = St.pinnedPlayer
-            if not (plr and plr.Parent and plr ~= Player) then
-                AimLockModule.clearPin()
-                return nil
-            end
-            local entry = PlayerCache[plr]
-            local char = (entry and entry.char and entry.char.Parent) and entry.char or plr.Character
-            local hum = (entry and entry.hum and entry.hum.Parent == char) and entry.hum or (char and char:FindFirstChildOfClass("Humanoid"))
-            if not (char and char.Parent) or (hum and hum.Health <= 0) or (entry and entry.ff) or isPlayerShielded(plr, char, hum) then
-                AimLockModule.clearPin()
-                return nil
-            end
-            local headPart = (entry and entry.head and entry.head.Parent == char) and entry.head or char:FindFirstChild("Head") or char.PrimaryPart
-            local aimPart = getDesiredAimPartForChar(char, entry) or headPart
-            if not (aimPart and aimPart.Parent) then
-                return nil
-            end
-            if bypassVisibility then
-                return aimPart, entry, char, plr, "HEAD", nil, false
-            end
-            local okHit, hitPart, hitMode, hitVeh, pierceWin = resolveTargetHitMode(origin, headPart or aimPart, char, entry)
-            if okHit and hitPart then
-                local finalPart = (hitMode == "HEAD") and aimPart or hitPart
-                return finalPart, entry, char, plr, hitMode, hitVeh, pierceWin
-            end
-            return nil, entry, char, plr, "BLOCKED", nil, false
-        elseif St.pinnedKind == "Vehicle" then
-            local vModel = St.pinnedVeh
-            if not (vModel and vModel.Parent and isTargetVehicleAlive(vModel)) then
-                AimLockModule.clearPin()
-                return nil
-            end
-            local cat = classifySubOrAC130(vModel) or "Vehicle"
-            local aimPart = getBestVehicleTargetPart(vModel, cat)
-            if not (aimPart and aimPart.Parent) then
-                AimLockModule.clearPin()
-                return nil
-            end
-            if bypassVisibility then
-                return aimPart, VehicleTargetCache[vModel], nil, nil, "VEHICLE", vModel, false
-            end
-            local okVis, hitPart = resolveVehicleTargetVisibility(origin, aimPart, vModel, cat)
-            if okVis and hitPart then
-                return hitPart, VehicleTargetCache[vModel], nil, nil, "VEHICLE", vModel, false
-            end
-            return nil, VehicleTargetCache[vModel], nil, nil, "BLOCKED", vModel, false
-        end
-        return nil
-    end
-
-    function AimLockModule.collectCandidates(origin)
-        local cam = workspace.CurrentCamera
-        if not cam then return {} end
-        origin = origin or cam.CFrame.Position
-        local screenRef = getAimScreenCenter(cam)
-        local fovSize = tonumber(Env.sneeky_fov_size) or 140
-        local isInfFov = (fovSize == math.huge or fovSize >= 1e9)
-        local list = {}
-
-        for _, plr in ipairs(Players:GetPlayers()) do
-            if plr ~= Player and plr.Parent then
-                local entry = PlayerCache[plr]
-                local char = (entry and entry.char and entry.char.Parent) and entry.char or plr.Character
-                local hum = (entry and entry.hum and entry.hum.Parent == char) and entry.hum or (char and char:FindFirstChildOfClass("Humanoid"))
-                if char and char.Parent and (not hum or hum.Health > 0) and not ((entry and entry.ff) or isPlayerShielded(plr, char, hum)) then
-                    local part = getDesiredAimPartForChar(char, entry)
-                    if part and part.Parent then
-                        local okVis = resolveTargetHitMode(origin, part, char, entry)
-                        if okVis or not Env.sneeky_wallcheck or Env.sneeky_wallbang then
-                            local sp = cam:WorldToViewportPoint(part.Position)
-                            local sDist = (sp.Z > 0) and (Vector2.new(sp.X, sp.Y) - screenRef).Magnitude or (10000 + (part.Position - origin).Magnitude)
-                            local inFov = isInfFov or (sp.Z > 0 and sDist <= fovSize)
-                            local wDist = (part.Position - origin).Magnitude
-                            list[#list + 1] = {
-                                kind = "Player",
-                                player = plr,
-                                char = char,
-                                part = part,
-                                entry = entry,
-                                name = (plr.DisplayName ~= "" and plr.DisplayName) or plr.Name,
-                                username = plr.Name,
-                                inFov = inFov,
-                                sDist = sDist,
-                                wDist = wDist,
-                            }
-                        end
-                    end
-                end
-            end
-        end
-
-        local myVehNow = getLocalVehicleAndSeat()
-        if Env.sneeky_lock_submarines or Env.sneeky_lock_ac130 or Env.sneeky_lock_drones then
-            for _, rec in ipairs(refreshSubAndAC130List()) do
-                local vModel, vCat = rec.model, rec.cat
-                local allowed = (vCat == "Submarine" and Env.sneeky_lock_submarines ~= false)
-                    or (vCat == "AC130" and Env.sneeky_lock_ac130 ~= false)
-                    or (vCat == "Drone" and Env.sneeky_lock_drones ~= false)
-                if allowed and isTargetVehicleAlive(vModel) and not isModelOwnedByLocalPlayer(vModel, myVehNow) then
-                    local aimPart = getBestVehicleTargetPart(vModel, vCat)
-                    if aimPart and aimPart.Parent then
-                        local okVis = resolveVehicleTargetVisibility(origin, aimPart, vModel, vCat)
-                        if okVis or not Env.sneeky_wallcheck or Env.sneeky_wallbang then
-                            local sp = cam:WorldToViewportPoint(aimPart.Position)
-                            local sDist = (sp.Z > 0) and (Vector2.new(sp.X, sp.Y) - screenRef).Magnitude or (10000 + (aimPart.Position - origin).Magnitude)
-                            local inFov = isInfFov or (sp.Z > 0 and sDist <= fovSize)
-                            local wDist = (aimPart.Position - origin).Magnitude
-                            list[#list + 1] = {
-                                kind = "Vehicle",
-                                veh = vModel,
-                                part = aimPart,
-                                entry = VehicleTargetCache[vModel],
-                                name = vModel.Name,
-                                username = vCat,
-                                inFov = inFov,
-                                sDist = sDist,
-                                wDist = wDist,
-                            }
-                        end
-                    end
-                end
-            end
-        end
-
-        table.sort(list, function(a, b)
-            if a.inFov ~= b.inFov then return a.inFov end
-            if M.abs(a.sDist - b.sDist) > 1 then return a.sDist < b.sDist end
-            return a.wDist < b.wDist
-        end)
-        return list
-    end
-
-    function AimLockModule.cycleTarget(step)
-        local now = M.clock()
-        if (now - St.lastCycleT) < 0.08 then return false end
-        St.lastCycleT = now
-
-        local cam = workspace.CurrentCamera
-        local origin = (cam and cam.CFrame.Position) or Vector3.zero
-        local list = AimLockModule.collectCandidates(origin)
-        if #list == 0 then
-            AimLockModule.clearPin()
-            St.currentLabel = "No Alive Enemies Found"
-            AimLockModule.notifyUi()
-            return false
-        end
-
-        local curIdx = nil
-        for i, item in ipairs(list) do
-            if (St.pinnedKind == "Player" and item.kind == "Player" and item.player == St.pinnedPlayer)
-                or (St.pinnedKind == "Vehicle" and item.kind == "Vehicle" and item.veh == St.pinnedVeh)
-                or (not St.pinnedKind and St.currentPart and item.part == St.currentPart) then
-                curIdx = i
-                break
-            end
-        end
-
-        local delta = (step and step < 0) and -1 or 1
-        local nextIdx
-        if curIdx then
-            nextIdx = ((curIdx - 1 + delta) % #list) + 1
-        else
-            nextIdx = (delta < 0) and #list or 1
-        end
-
-        local pick = list[nextIdx]
-        if pick.kind == "Player" then
-            St.pinnedKind = "Player"
-            St.pinnedPlayer = pick.player
-            St.pinnedVeh = nil
-        else
-            St.pinnedKind = "Vehicle"
-            St.pinnedPlayer = nil
-            St.pinnedVeh = pick.veh
-        end
-        St.currentPart = pick.part
-        St.currentDist = M.floor(pick.wDist + 0.5)
-        St.currentLabel = M.fmtStr("@%s (%dm)", pick.username, St.currentDist)
-        Core.playMeowSFX()
-        AimLockModule.notifyUi()
+    bf.lastDetectT = now
+    if game.GameId == 994732206 or BF_PLACE_IDS[game.PlaceId] then
+        bf.detected = true
         return true
     end
+    local hasEnemies = workspace:FindFirstChild("Enemies") ~= nil
+    local hasChars = workspace:FindFirstChild("Characters") ~= nil
+    local hasOrigin = workspace:FindFirstChild("_WorldOrigin") ~= nil
+    local hasNet = (ReplicatedStorage:FindFirstChild("Remotes") ~= nil and ReplicatedStorage.Remotes:FindFirstChild("CommF_") ~= nil)
+        or (ReplicatedStorage:FindFirstChild("Modules") ~= nil and ReplicatedStorage.Modules:FindFirstChild("Net") ~= nil)
+    bf.detected = (hasEnemies and (hasChars or hasOrigin or hasNet))
+    return bf.detected
+end
 
-    local function isAimLockTriggerActive()
-        if not Env.sneeky_aim_lock_hold_rmb then
+function Core.isBloxFruitsBossModel(model, hum)
+    if not model then return false end
+    if model.Parent and model.Parent.Name == "SeaBeasts" then return true end
+    local nl = model.Name:lower()
+    if nl:find("boss", 1, true) or nl:find("sea beast", 1, true) or nl:find("seabeast", 1, true)
+        or nl:find("terrorshark", 1, true) or nl:find("leviathan", 1, true)
+        or nl:find("rip_indra", 1, true) or nl:find("dough king", 1, true)
+        or nl:find("cake queen", 1, true) or nl:find("soul reaper", 1, true)
+        or nl:find("darkbeard", 1, true) or nl:find("cursed captain", 1, true)
+        or nl:find("tyrant", 1, true) or nl:find("captain elephant", 1, true)
+        or nl:find("beautiful pirate", 1, true) or nl:find("stone", 1, true) then
+        return true
+    end
+    if hum and hum.MaxHealth >= 25000 then
+        return true
+    end
+    return false
+end
+
+function Core.isBloxFruitsAlly(plr)
+    if not (plr and Player and plr ~= Player) then return false end
+    local pName = plr.Name
+    local myAllies = Player:FindFirstChild("Allies")
+    if myAllies and (myAllies:FindFirstChild(pName) or myAllies:FindFirstChild(tostring(plr.UserId))) then
+        return true
+    end
+    local okGui, allied = pcall(function()
+        local pg = Player:FindFirstChildOfClass("PlayerGui")
+        local main = pg and pg:FindFirstChild("Main")
+        local alliesFrame = main and main:FindFirstChild("Allies")
+        local cont = alliesFrame and alliesFrame:FindFirstChild("Container")
+        local alliesList = cont and cont:FindFirstChild("Allies")
+        local scroll = alliesList and alliesList:FindFirstChild("ScrollingFrame")
+        if scroll then
+            for _, ch in ipairs(scroll:GetChildren()) do
+                if ch.Name == pName then return true end
+            end
+        end
+        return false
+    end)
+    return okGui and allied == true
+end
+
+function Core.isTeammatePlayer(plr)
+    if not Env.sneeky_teamcheck then return false end
+    if not (plr and Player and plr ~= Player) then return false end
+    if Core.isBloxFruits() then
+        -- Blox Fruits rule: Marines cannot damage Marines; Pirates CAN fight Pirates unless Allied!
+        if Player.Team and plr.Team and Player.Team.Name == "Marines" and plr.Team.Name == "Marines" then
             return true
         end
-        if UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
+        if Core.isBloxFruitsAlly(plr) then
             return true
-        end
-        if UIS.TouchEnabled then
-            return #UIS:GetMouseButtonsPressed() > 0 or true
         end
         return false
     end
+    if plr.Neutral or Player.Neutral then return false end
+    if plr.Team ~= nil and Player.Team ~= nil and plr.Team == Player.Team then
+        return true
+    end
+    return false
+end
 
-    local lastHudSyncT = 0
-    function AimLockModule.step(dt)
-        local now = M.clock()
-        if not (Config.Active and Env.sneeky_aim_lock) then
-            St.currentPart = nil
-            if (now - lastHudSyncT) >= 0.25 then
-                lastHudSyncT = now
-                AimLockModule.notifyUi()
+function Core.getBloxFruitsNpcFolders()
+    local folders = {}
+    local en = workspace:FindFirstChild("Enemies")
+    if en then folders[#folders + 1] = en end
+    if Env.sneeky_bf_lock_bosses ~= false then
+        local sb = workspace:FindFirstChild("SeaBeasts")
+        if sb then folders[#folders + 1] = sb end
+    end
+    return folders
+end
+
+function Core.pickNpcAimPart(model, prefPart, cam, screenRef)
+    if not (model and model.Parent) then return nil end
+    local head = model:FindFirstChild("Head")
+    local torso = model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso") or model:FindFirstChild("LowerTorso")
+    local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart or torso
+    if prefPart == "Head" then
+        return head or root or torso or model:FindFirstChildWhichIsA("BasePart")
+    elseif prefPart == "Torso" then
+        return torso or root or head or model:FindFirstChildWhichIsA("BasePart")
+    elseif prefPart == "Closest" and cam and screenRef then
+        local bestP, bestD = nil, math.huge
+        for _, cand in ipairs({head, torso, root}) do
+            if cand and cand.Parent then
+                local vp = cam:WorldToViewportPoint(cand.Position)
+                if vp.Z > 0 then
+                    local sd = (Vector2.new(vp.X, vp.Y) - screenRef).Magnitude
+                    if sd < bestD then bestD = sd; bestP = cand end
+                end
             end
-            return
         end
+        return bestP or root or head or torso or model:FindFirstChildWhichIsA("BasePart")
+    end
+    return root or head or torso or model:FindFirstChildWhichIsA("BasePart")
+end
 
-        local cam = workspace.CurrentCamera
-        if not cam or Config.Disable3DRender then
-            St.currentPart = nil
-            return
-        end
+function Core.pickPlayerAimPart(char, entry, prefPart, cam, screenRef)
+    local head  = (entry and entry.head and entry.head.Parent == char) and entry.head or char:FindFirstChild("Head")
+    local torso = (entry and entry.torso and entry.torso.Parent == char) and entry.torso or (char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or char:FindFirstChild("LowerTorso"))
+    local root  = (entry and entry.root and entry.root.Parent == char) and entry.root or (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
 
-        -- Avoid interfering with Vehicle AI Auto-Aim when driving/gunning a vehicle
-        if Env.sneeky_legacy_mm and getLocalVehicleAndSeat() ~= nil then
-            St.currentPart = nil
-            if (now - lastHudSyncT) >= 0.25 then
-                lastHudSyncT = now
-                AimLockModule.notifyUi()
-            end
-            return
-        end
-
-        local camPos = cam.CFrame.Position
-        local tPart, tEntry, tChar, tPlr, tMode, tVeh = nil, nil, nil, nil, nil, nil
-
-        if St.pinnedKind then
-            tPart, tEntry, tChar, tPlr, tMode, tVeh = AimLockModule.getPinnedTarget(camPos, false)
-        else
-            local getter = Env.__YUI_SILENT_GET_TARGET
-            if getter then
-                local gPart, _, gChar, gPlr, gMode, gVeh = getter(camPos, false, true)
-                if gPart and gPart.Parent then
-                    tChar, tPlr, tMode, tVeh = gChar, gPlr, gMode, gVeh
-                    tEntry = (gPlr and PlayerCache[gPlr]) or (gVeh and VehicleTargetCache[gVeh]) or nil
-                    if gPlr and gChar and gMode ~= "VEHICLE" then
-                        tPart = getDesiredAimPartForChar(gChar, tEntry) or gPart
-                    else
-                        tPart = gPart
+    if prefPart == "Torso" then
+        return torso or root or head
+    elseif prefPart == "HumanoidRootPart" or prefPart == "Root" then
+        return root or torso or head
+    elseif prefPart == "Closest" and cam and screenRef then
+        local bestP, bestD = nil, math.huge
+        for _, cand in ipairs({head, torso, root}) do
+            if cand and cand.Parent then
+                local vp = cam:WorldToViewportPoint(cand.Position)
+                if vp.Z > 0 then
+                    local sd = (Vector2.new(vp.X, vp.Y) - screenRef).Magnitude
+                    if sd < bestD then
+                        bestD = sd
+                        bestP = cand
                     end
                 end
             end
         end
-
-        if tPart and tPart.Parent then
-            local dist = M.floor((tPart.Position - camPos).Magnitude + 0.5)
-            St.currentPart = tPart
-            St.currentDist = dist
-            if tPlr then
-                St.currentLabel = M.fmtStr("@%s (%dm)", tPlr.Name, dist)
-            elseif tVeh then
-                St.currentLabel = M.fmtStr("%s (%dm)", tVeh.Name, dist)
-            else
-                St.currentLabel = M.fmtStr("Target (%dm)", dist)
-            end
-        else
-            St.currentPart = nil
-            St.currentDist = 0
-            if St.pinnedKind == "Player" and St.pinnedPlayer then
-                St.currentLabel = M.fmtStr("@%s (Behind Cover)", St.pinnedPlayer.Name)
-            elseif St.pinnedKind == "Vehicle" and St.pinnedVeh then
-                St.currentLabel = M.fmtStr("%s (Behind Cover)", St.pinnedVeh.Name)
-            else
-                St.currentLabel = "Auto (No Target in FOV)"
-            end
-        end
-
-        if (now - lastHudSyncT) >= 0.12 then
-            lastHudSyncT = now
-            AimLockModule.notifyUi()
-        end
-
-        if not (tPart and tPart.Parent) then return end
-        if cam.CameraType == Enum.CameraType.Scriptable then return end
-        if UIS:GetFocusedTextBox() ~= nil or Runtime.SliderDragging then return end
-        if not isAimLockTriggerActive() then return end
-
-        local stickiness = M.clamp(tonumber(Env.sneeky_aim_stickiness) or 0, 0, 100)
-        if stickiness <= 0 then return end
-
-        local frameDt = M.clamp(tonumber(dt) or 0.016, 0.001, 0.08)
-        local pingSec = M.clamp((Telemetry and Telemetry.livePing or 0) * 0.00045, 0, 0.06)
-        local tVel = getPartVelocity(tPart, tEntry)
-        local aimPos = tPart.Position + tVel * M.clamp(frameDt + pingSec, 0, 0.075)
-
-        local delta = aimPos - camPos
-        local mag = delta.Magnitude
-        if mag <= 0.25 then return end
-        local unitDir = delta / mag
-        if M.abs(unitDir.Y) >= 0.998 then return end
-
-        local desiredCF = CFrame.lookAt(camPos, aimPos)
-        if stickiness >= 100 then
-            cam.CFrame = desiredCF
-        else
-            local norm = stickiness / 100
-            local rate = 1.6 + (norm ^ 1.65) * 38.0
-            local alpha = 1 - math.exp(-rate * frameDt)
-            cam.CFrame = cam.CFrame:Lerp(desiredCF, alpha)
-        end
+        return bestP or head or torso or root
     end
-
-    function AimLockModule.start(toggleGui)
-        AimLockModule.stop()
-        St.bindName = "YuiAimLock_" .. tostring(Runtime.Gen)
-        pcall(function()
-            RunService:BindToRenderStep(St.bindName, Enum.RenderPriority.Camera.Value + 5, function(dt)
-                AimLockModule.step(dt)
-            end)
-        end)
-
-        -- PC Q Keybind to cycle targets anytime (even with GUI closed with ])
-        Core.trackCombat(UIS.InputBegan:Connect(function(input)
-            if not (Config.Active and Env.sneeky_aim_lock) then return end
-            if UIS:GetFocusedTextBox() ~= nil then return end
-            if Config.FlyEnabled then return end
-            if input.KeyCode == Enum.KeyCode.Q then
-                local shift = UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift)
-                AimLockModule.cycleTarget(shift and -1 or 1)
-            end
-        end))
-
-        -- Floating Draggable Quick-Switch HUD Pill (Mobile + PC)
-        if toggleGui and toggleGui.Parent then
-            local hud = UILib.new("Frame", {
-                Size = UDim2.fromOffset(264, 34),
-                Position = UDim2.new(0.5, -132, 0, 42),
-                BackgroundColor3 = Theme.BgGlass,
-                BackgroundTransparency = 0.12,
-                BorderSizePixel = 0,
-                Visible = (Env.sneeky_aim_lock == true and Env.sneeky_aim_lock_hud == true),
-                Active = true,
-                ZIndex = 20,
-            }, toggleGui)
-            UILib.corner(hud, UDim.new(1, 0))
-            UILib.stroke(hud, Theme.CyberCyan, 1.4, 0.22)
-            Core.makeWindowDraggable(hud, {hud}, Core.trackCombat)
-
-            local lbl = UILib.new("TextLabel", {
-                Size = UDim2.new(1, -114, 1, 0),
-                Position = UDim2.fromOffset(12, 0),
-                BackgroundTransparency = 1,
-                Text = "🎯 Auto (Nearest)",
-                TextColor3 = Theme.Muted,
-                Font = Enum.Font.GothamBold,
-                TextSize = 9,
-                TextXAlignment = Enum.TextXAlignment.Left,
-                TextTruncate = Enum.TextTruncate.AtEnd,
-                ZIndex = 21,
-            }, hud)
-
-            local prevBtn = UILib.new("TextButton", {
-                Size = UDim2.fromOffset(28, 22),
-                Position = UDim2.new(1, -100, 0.5, -11),
-                BackgroundColor3 = Color3.fromRGB(40, 26, 58),
-                Text = "◀",
-                TextColor3 = Theme.Text,
-                Font = Enum.Font.GothamBold,
-                TextSize = 10,
-                ZIndex = 22,
-            }, hud)
-            UILib.corner(prevBtn, UDim.new(1, 0))
-            UILib.attachPressSpring(prevBtn)
-
-            local nextBtn = UILib.new("TextButton", {
-                Size = UDim2.fromOffset(38, 22),
-                Position = UDim2.new(1, -69, 0.5, -11),
-                BackgroundColor3 = Theme.TabPill,
-                Text = "Next",
-                TextColor3 = Theme.Text,
-                Font = Enum.Font.GothamBold,
-                TextSize = 9,
-                ZIndex = 22,
-            }, hud)
-            UILib.corner(nextBtn, UDim.new(1, 0))
-            UILib.attachPressSpring(nextBtn)
-
-            local clrBtn = UILib.new("TextButton", {
-                Size = UDim2.fromOffset(22, 22),
-                Position = UDim2.new(1, -28, 0.5, -11),
-                BackgroundColor3 = Color3.fromRGB(58, 24, 42),
-                Text = "✕",
-                TextColor3 = Theme.SakuraSoft,
-                Font = Enum.Font.GothamBold,
-                TextSize = 9,
-                ZIndex = 22,
-            }, hud)
-            UILib.corner(clrBtn, UDim.new(1, 0))
-            UILib.attachPressSpring(clrBtn)
-
-            prevBtn.MouseButton1Click:Connect(function() AimLockModule.cycleTarget(-1) end)
-            nextBtn.MouseButton1Click:Connect(function() AimLockModule.cycleTarget(1) end)
-            clrBtn.MouseButton1Click:Connect(function()
-                Core.playMeowSFX()
-                AimLockModule.clearPin()
-            end)
-
-            St.hudFrame = hud
-            St.hudLabel = lbl
-            St.lastHudText = ""
-            St.lastHudColor = nil
-            AimLockModule.notifyUi()
-        end
-    end
-
-    function AimLockModule.stop()
-        if St.bindName then
-            pcall(function() RunService:UnbindFromRenderStep(St.bindName) end)
-            St.bindName = nil
-        end
-        if St.hudFrame then
-            pcall(function() St.hudFrame:Destroy() end)
-            St.hudFrame = nil
-            St.hudLabel = nil
-        end
-        St.currentPart = nil
-    end
+    return head or torso or root or char:FindFirstChildWhichIsA("BasePart")
 end
 
--- Unified Advanced Target Selector (Respects Pinned AimLock Target + Enemy Players + Submarines + AC-130 + Drones)
-local function getTarget(origin, forVehicle, bypassSilentCheck)
+local function getTarget(origin, forVehicle, bypassSilentCheck, overridePartName)
     if not Config.Active then
         return nil, nil, nil, nil, nil, nil, false
     end
-    if not bypassSilentCheck and not Env.sneeky_silent_aim then
+    if not bypassSilentCheck and not Env.sneeky_silent_aim and not Env.sneeky_aimbot then
         return nil, nil, nil, nil, nil, nil, false
     end
 
@@ -5784,21 +5747,6 @@ local function getTarget(origin, forVehicle, bypassSilentCheck)
     end
     local camPos = cam.CFrame.Position
     origin = origin or camPos
-
-    -- Respect manually pinned target when Aim Lock has one active and valid!
-    if AimLockModule.State.pinnedKind and Env.sneeky_aim_lock then
-        local pPart, _, pChar, pPlr, pMode, pVeh, pWin = AimLockModule.getPinnedTarget(origin, false)
-        if pPart and pPart.Parent and pMode ~= "BLOCKED" then
-            if pPlr and Env.sneeky_wallbang then
-                local pe = PlayerCache[pPlr]
-                local strictHead = (pe and pe.head and pe.head.Parent) and pe.head or (pChar and pChar:FindFirstChild("Head"))
-                if strictHead and strictHead.Parent then
-                    return strictHead, nil, pChar, pPlr, "HEAD", nil, true
-                end
-            end
-            return pPart, nil, pChar, pPlr, pMode, pVeh, pWin
-        end
-    end
 
     local myEntry = PlayerCache[Player]
     local myHead = myEntry and myEntry.head and myEntry.head.Parent and myEntry.head or (Player.Character and Player.Character:FindFirstChild("Head"))
@@ -5814,14 +5762,86 @@ local function getTarget(origin, forVehicle, bypassSilentCheck)
     local inVehicle = forVehicle or (myVehNow ~= nil)
     local myVehClass = myVehNow and getLocalVehicleClass(myVehNow, mySeatNow) or "Ground"
     local wallbangOn = (Env.sneeky_wallbang == true)
+    local desiredPart = overridePartName or "Head"
     local now = M.clock()
+
+    -- Manual / Locked Target Priority (Easy Target Switching for Mobile & PC!)
+    local ab = Runtime.Aimbot
+    if ab and ab.manualPlr then
+        local mPlr = ab.manualPlr
+        if mPlr and mPlr.Parent and mPlr ~= Player and not Core.isTeammatePlayer(mPlr) then
+            local mEntry = PlayerCache[mPlr] or refreshPlayerCacheEntry(mPlr)
+            local mChar = (mEntry and mEntry.char and mEntry.char.Parent) and mEntry.char or mPlr.Character
+            local mHum = mChar and ((mEntry and mEntry.hum and mEntry.hum.Parent == mChar) and mEntry.hum or mChar:FindFirstChildOfClass("Humanoid"))
+            if mChar and mChar.Parent and (not mHum or mHum.Health > 0) and not ((mEntry and mEntry.ff) or isPlayerShielded(mPlr, mChar, mHum)) then
+                local mPart = Core.pickPlayerAimPart(mChar, mEntry, desiredPart, cam, screenRef)
+                if mPart and mPart.Parent then
+                    local okHit, hitPart, hitMode, hitVeh, pierceWin = resolveTargetHitMode(origin, mPart, mChar, mEntry)
+                    if not okHit and (fallbackOrigin1 - origin).Magnitude > 0.5 then
+                        okHit, hitPart, hitMode, hitVeh, pierceWin = resolveTargetHitMode(fallbackOrigin1, mPart, mChar, mEntry)
+                    end
+                    if okHit and hitPart and hitPart.Parent then
+                        if Env.sneeky_aimbot_lock_mode == "Locked" or (now - (ab.lastSwitchT or 0)) < 1.25 then
+                            return hitPart, nil, mChar, mPlr, hitMode, hitVeh, pierceWin
+                        end
+                        local mp = cam:WorldToViewportPoint(hitPart.Position)
+                        if isInfFov or (mp.Z > 0 and (Vector2.new(mp.X, mp.Y) - screenRef).Magnitude <= (maxFovDist * 1.15)) then
+                            return hitPart, nil, mChar, mPlr, hitMode, hitVeh, pierceWin
+                        else
+                            ab.manualPlr = nil
+                        end
+                    end
+                end
+            else
+                ab.manualPlr = nil
+            end
+        else
+            ab.manualPlr = nil
+        end
+    elseif ab and ab.manualNpc then
+        local mNpc = ab.manualNpc
+        if mNpc and mNpc.Parent then
+            local mHum = mNpc:FindFirstChildOfClass("Humanoid")
+            if not mHum or mHum.Health > 0 then
+                local mPart = Core.pickNpcAimPart(mNpc, desiredPart, cam, screenRef)
+                if mPart and mPart.Parent then
+                    local okHit, hitPart, hitMode, hitVeh, pierceWin = resolveTargetHitMode(origin, mPart, mNpc, nil)
+                    if not okHit and (fallbackOrigin1 - origin).Magnitude > 0.5 then
+                        okHit, hitPart, hitMode, hitVeh, pierceWin = resolveTargetHitMode(fallbackOrigin1, mPart, mNpc, nil)
+                    end
+                    if okHit and hitPart and hitPart.Parent then
+                        if Env.sneeky_aimbot_lock_mode == "Locked" or (now - (ab.lastSwitchT or 0)) < 1.25 then
+                            return hitPart, nil, mNpc, nil, hitMode, hitVeh, pierceWin
+                        end
+                        local mp = cam:WorldToViewportPoint(hitPart.Position)
+                        if isInfFov or (mp.Z > 0 and (Vector2.new(mp.X, mp.Y) - screenRef).Magnitude <= (maxFovDist * 1.15)) then
+                            return hitPart, nil, mNpc, nil, hitMode, hitVeh, pierceWin
+                        else
+                            ab.manualNpc = nil
+                        end
+                    end
+                end
+            else
+                ab.manualNpc = nil
+            end
+        else
+            ab.manualNpc = nil
+        end
+    end
+
+    local isBF = Core.isBloxFruits()
+    local targetModeBF = isBF and tostring(Env.sneeky_bf_target_type or "Both") or "Players"
+    local scanPlayers = (not isBF) or (targetModeBF == "Players" or targetModeBF == "Both")
+    local scanNpcs = isBF and (targetModeBF == "NPCs" or targetModeBF == "Both")
 
     local cPart, cScore = nil, math.huge
     local cChar, cPlr, cMode, cVeh, cPierceWin = nil, nil, nil, nil, false
     local foundPlayerTarget = false
 
-    for _, player in next, Players:GetPlayers() do
+    -- 1. Enemy Players (Universal R6/R15/Custom + Vehicle Riders + Blox Fruits PvP)
+    for _, player in next, (scanPlayers and Players:GetPlayers() or {}) do
         if player == Player then continue end
+        if Core.isTeammatePlayer(player) then continue end
 
         local entry = PlayerCache[player]
         local char = (entry and entry.char and entry.char.Parent) and entry.char or player.Character
@@ -5831,10 +5851,9 @@ local function getTarget(origin, forVehicle, bypassSilentCheck)
         if hum and hum.Health <= 0 then continue end
         if (entry and entry.ff) or isPlayerShielded(player, char, hum) then continue end
 
-        local headPart = (entry and entry.head and entry.head.Parent == char) and entry.head or char:FindFirstChild("Head")
+        local headPart = Core.pickPlayerAimPart(char, entry, desiredPart, cam, screenRef)
         if not headPart then
-            headPart = char.PrimaryPart or char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
-            if not headPart and entry and (now - (entry.lastStreamReq or -100)) >= 1.5 then
+            if entry and (now - (entry.lastStreamReq or -100)) >= 1.5 then
                 entry.lastStreamReq = now
                 local okP, pCF = pcall(char.GetPivot, char)
                 if okP and pCF and Player.RequestStreamAroundAsync then
@@ -5847,6 +5866,7 @@ local function getTarget(origin, forVehicle, bypassSilentCheck)
         local pos = cam:WorldToViewportPoint(headPart.Position)
         local screenDist
         if pos.Z <= 0 then
+            -- Behind camera: allow full 360-degree targeting whenever FOV is inf!
             if not isInfFov then
                 continue
             end
@@ -5854,6 +5874,7 @@ local function getTarget(origin, forVehicle, bypassSilentCheck)
         else
             screenDist = (Vector2.new(pos.X, pos.Y) - screenRef).Magnitude
             if not isInfFov and screenDist > maxFovDist then
+                -- Multi-point FOV assist: check Root + Vehicle Pivot so aiming at an enemy's vehicle/body still snaps straight to Head!
                 local matchedInFov = false
                 local rootPart = (entry and entry.root and entry.root.Parent == char) and entry.root or char:FindFirstChild("HumanoidRootPart")
                 if rootPart and rootPart.Parent then
@@ -5899,6 +5920,7 @@ local function getTarget(origin, forVehicle, bypassSilentCheck)
 
         local worldDist = (hitPart.Position - origin).Magnitude
         local score = isInfFov and worldDist or screenDist
+        -- Slight screen-center + low-HP finish bias when Wallbang is ON for faster kills
         if wallbangOn and not isInfFov then
             if hum and hum.Health > 0 and hum.MaxHealth > 0 then
                 score = score * (0.88 + 0.12 * M.clamp(hum.Health / hum.MaxHealth, 0, 1))
@@ -5923,9 +5945,62 @@ local function getTarget(origin, forVehicle, bypassSilentCheck)
         end
     end
 
-    local lockSub = (Env.sneeky_lock_submarines ~= false)
-    local lockAC130 = (Env.sneeky_lock_ac130 ~= false)
-    local lockDrones = (Env.sneeky_lock_drones ~= false)
+    -- 1b. Blox Fruits NPCs, Bosses, Raid Bosses & Sea Beasts (workspace.Enemies + workspace.SeaBeasts)
+    if scanNpcs then
+        local npcFolders = Core.getBloxFruitsNpcFolders()
+        local bossPri = (Env.sneeky_bf_lock_bosses ~= false)
+        for fi = 1, #npcFolders do
+            local folder = npcFolders[fi]
+            if folder and folder.Parent then
+                for _, npc in ipairs(folder:GetChildren()) do
+                    if npc:IsA("Model") and npc ~= Player.Character then
+                        local hum = npc:FindFirstChildOfClass("Humanoid")
+                        if not hum or hum.Health > 0 then
+                            local aimPart = Core.pickNpcAimPart(npc, desiredPart, cam, screenRef)
+                            if aimPart and aimPart.Parent then
+                                local pos = cam:WorldToViewportPoint(aimPart.Position)
+                                local screenDist
+                                if pos.Z <= 0 then
+                                    if not isInfFov then continue end
+                                    screenDist = 10000 + (aimPart.Position - origin).Magnitude
+                                else
+                                    screenDist = (Vector2.new(pos.X, pos.Y) - screenRef).Magnitude
+                                    if not isInfFov and screenDist > maxFovDist then
+                                        continue
+                                    end
+                                end
+                                local okHit, hitPart, hitMode, hitVeh, pierceWin = resolveTargetHitMode(origin, aimPart, npc, nil)
+                                if not okHit and (fallbackOrigin1 - origin).Magnitude > 0.5 then
+                                    okHit, hitPart, hitMode, hitVeh, pierceWin = resolveTargetHitMode(fallbackOrigin1, aimPart, npc, nil)
+                                end
+                                if okHit and hitPart and hitPart.Parent then
+                                    local worldDist = (hitPart.Position - origin).Magnitude
+                                    local score = isInfFov and worldDist or screenDist
+                                    if bossPri and Core.isBloxFruitsBossModel(npc, hum) then
+                                        score = score * 0.72
+                                    end
+                                    if score < cScore then
+                                        cPart = hitPart
+                                        cScore = score
+                                        cChar = npc
+                                        cPlr = nil
+                                        cMode = hitMode or "HEAD"
+                                        cVeh = hitVeh
+                                        cPierceWin = pierceWin
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    -- 2. Remote / Unmanned Enemy Submarines, AC-130 Gunships & ALL Drones/UAVs! (Skipped in Blox Fruits)
+    local lockSub = (not isBF) and (Env.sneeky_lock_submarines ~= false)
+    local lockAC130 = (not isBF) and (Env.sneeky_lock_ac130 ~= false)
+    local lockDrones = (not isBF) and (Env.sneeky_lock_drones ~= false)
     if (lockSub or lockAC130 or lockDrones) and not (wallbangOn and foundPlayerTarget) then
         local vehList = refreshSubAndAC130List()
         local vpMin = M.min(cam.ViewportSize.X, cam.ViewportSize.Y)
@@ -5951,6 +6026,7 @@ local function getTarget(origin, forVehicle, bypassSilentCheck)
                     else
                         screenDist = (Vector2.new(pos.X, pos.Y) - screenRef).Magnitude
                         if not isInfFov and screenDist > maxFovDist then
+                            -- Angular silhouette grace (plus 16px lock grace for small fast Drones/UAVs!)
                             local baseMinGrace = (vCat == "Drone") and 16 or 0
                             local angPx = M.clamp((boundRadius / M.max(pos.Z, 1)) * vpMin * 0.65, baseMinGrace, 80)
                             local effDist = M.max(0, screenDist - angPx)
@@ -6095,10 +6171,11 @@ function DrawLib.new(sFOV, tFunc, mCenter)
 
             if self.line then
                 local inVeh = (getLocalVehicleAndSeat() ~= nil)
-                local previewAllowed = Env.sneeky_silent_aim or Env.sneeky_aim_lock or (Env.sneeky_legacy_mm and inVeh)
+                local previewAllowed = Env.sneeky_silent_aim or Env.sneeky_aimbot or (Env.sneeky_legacy_mm and inVeh)
                 local c, cpos = nil, nil
                 if previewAllowed then
-                    c, cpos = self.func(cam.CFrame.Position, inVeh, not Env.sneeky_silent_aim)
+                    local prefP = (Env.sneeky_aimbot and not Env.sneeky_silent_aim) and (Env.sneeky_aimbot_part or "Head") or "Head"
+                    c, cpos = self.func(cam.CFrame.Position, inVeh, true, prefP)
                 end
                 if c or cpos then
                     local worldPos = cpos or (c.ClassName == "Model" and c:GetPivot().Position or c.Position)
@@ -6172,12 +6249,12 @@ end
 local ActiveHomingCasts = {}
 local MissileTracker = {
     activeList = {},
-    launched   = {},
+    launched   = {}, -- GUID Label -> {part, char, veh, mode, rocketName, born}
     lastTime   = -100,
     lastOrigin = Vector3.zero,
     lastLabel  = nil,
     lastName   = nil,
-    simActive  = false,
+    simActive  = false, -- Dead-reckoned virtual missile when workspace visual isn't found!
     simPos     = Vector3.zero,
     simVel     = Vector3.zero,
     simSpd     = 550,
@@ -6223,6 +6300,7 @@ local VehicleAimState = {
 }
 
 local function resolveMissileImpactPart(cPart, cChar, cVeh, entry)
+    -- Guided missiles deal 200-1000 vehicle/splash damage: ALWAYS aim dead-center at enemy Jet/Heli/Tank hull!
     local veh = (cVeh and cVeh.Parent) and cVeh or (cChar and getEnemyVehicleModel(cChar, entry)) or nil
     if veh and veh.Parent then
         local pp = veh.PrimaryPart
@@ -6247,6 +6325,7 @@ local function notifyLocalRocketLaunched(originHint, labelStr, rocketNameStr, re
         or (refs and refs.camPos) or Vector3.zero
     MissileTracker.lastOrigin = startPos
 
+    -- Initialize exact dead-reckoned in-flight missile simulation (tracks 0 -> 4000 studs even if workspace part isn't matched!)
     local rSpd = (refs and tonumber(refs.activeRocketSpd)) or 550
     local rGrav = (refs and typeof(refs.activeRocketGrav) == "Vector3") and refs.activeRocketGrav or Vector3.zero
     local rMaxRng = (refs and tonumber(refs.activeRocketRange)) or 3800
@@ -6281,6 +6360,7 @@ local function notifyLocalRocketLaunched(originHint, labelStr, rocketNameStr, re
         MissileTracker.lastName = rocketNameStr
     end
 
+    -- Deferred scan for rockets spawned 1 frame before FireRocket:FireServer in VisualRockets / LocalPartStorage
     task.defer(function()
         for _, folderName in ipairs({"VisualRockets", "LocalPartStorage", "Rockets", "Projectiles"}) do
             local f = workspace:FindFirstChild(folderName)
@@ -6320,6 +6400,8 @@ tryRegisterLaunchedMissile = function(inst)
 
     local iName = inst.Name
     local nl = iName:lower()
+    -- Match War Tycoon's real rocket names: exact GUID Label, RocketName ("Ground", "BMPT Terminator", etc.),
+    -- OR rocket/missile keywords, OR any fast unanchored object spawning inside VisualRockets / near launcher!
     local matched = false
     if MissileTracker.lastLabel and (iName == MissileTracker.lastLabel or MissileTracker.launched[iName] ~= nil) then
         matched = true
@@ -6391,6 +6473,7 @@ local function getActiveGuidedMissileState(now)
     return best
 end
 
+-- Curved-Arc + Full-Velocity Target Extrapolator (accurately predicts banking Jets & Helicopters up to 4000 studs!)
 local function predictCurvedTargetPos(targetPos, tVel, tAccel, dtPred)
     local speed = tVel.Magnitude
     if speed < 1.0 or dtPred <= 0.001 then
@@ -6402,11 +6485,13 @@ local function predictCurvedTargetPos(targetPos, tVel, tAccel, dtPred)
         local aPerp = tAccel - aPar
         local aPerpMag = aPerp.Magnitude
         if aPerpMag >= 8 then
+            -- Centripetal circular-arc integration: omega = a_perp / v (stays on Jet's real turning circle!)
             local omega = M.clamp(aPerpMag / speed, 0, 1.55)
             local theta = M.clamp(omega * dtPred, 0, 1.85)
             local r = speed / omega
             local nHat = aPerp / aPerpMag
             local arcDisp = vHat * (r * M.sin(theta)) + nHat * (r * (1 - M.cos(theta)))
+            -- Gentle tangential speed change (clamped so dive/afterburner doesn't explode at long tGo)
             local parBoost = aPar * (0.5 * M.min(dtPred, 1.4) * M.min(dtPred, 1.4) * 0.35)
             return targetPos + arcDisp + parBoost
         end
@@ -6417,6 +6502,10 @@ local function predictCurvedTargetPos(targetPos, tVel, tAccel, dtPred)
     return targetPos + tVel * dtPred + accTerm
 end
 
+-- 100% Accurate Long-Range Guided Missile Solver (0 -> 4000 studs, Jets / Helicopters / Tanks / Drones):
+--   1) Uses 100% real target velocity (fixed 94%-loss bug!) + curved-arc turn prediction for banking Jets & Helis
+--   2) Tracks live workspace missile OR dead-reckoned in-flight missile so tGo shrinks accurately to 0 at impact!
+--   3) Smooth terminal blend (< 90 studs -> dead-center impact lock) + Proportional Navigation lateral lead
 local function computeAdvancedMissileGuidance(mPos, mVel, targetPart, entry, cMode, rocketSpd, rocketGrav, turnSpeed, myVehVel, smoothedVel, smoothedAccel, targetChar, targetVeh, myVeh)
     if not (targetPart and targetPart.Parent) then
         return mPos + Vector3.new(0, 0, -200), 0
@@ -6426,6 +6515,7 @@ local function computeAdvancedMissileGuidance(mPos, mVel, targetPart, entry, cMo
     local livePhysVel = getPartVelocity(targetPart, entry)
     local tVel
     if livePhysVel.Magnitude > 22 then
+        -- Fast Jets & Helicopters: use instantaneous physics velocity (zero smoothing lag!)
         tVel = livePhysVel
     elseif typeof(smoothedVel) == "Vector3" and smoothedVel.Magnitude > 0.5 then
         tVel = smoothedVel
@@ -6444,6 +6534,7 @@ local function computeAdvancedMissileGuidance(mPos, mVel, targetPart, entry, cMo
         return targetPos, 0
     end
 
+    -- Exact iterative intercept up to 8.5s flight (covers 2000-4000+ studs!)
     local tGo = M.clamp(dist0 / spd, 0.003, 8.5)
     for _ = 1, 14 do
         local tTot = tGo + pingSec
@@ -6459,6 +6550,7 @@ local function computeAdvancedMissileGuidance(mPos, mVel, targetPart, entry, cMo
     local tTot = tGo + pingSec
     local interceptPos = predictCurvedTargetPos(targetPos, tVel, tAccel, tTot) - grav * (0.5 * tGo * tGo)
 
+    -- Terminal Phase (< 90 studs): smoothly blend from full intercept into tight dead-center kill point
     if dist0 <= 45 then
         local tTerm = M.clamp(dist0 / spd, 0.002, 0.12)
         return targetPos + tVel * (tTerm * 0.85), tTerm
@@ -6469,6 +6561,7 @@ local function computeAdvancedMissileGuidance(mPos, mVel, targetPart, entry, cMo
         return termPos:Lerp(interceptPos, blend), tGo
     end
 
+    -- Augmented Proportional Navigation (APN) lateral lead correction while missile is in flight (> 90 studs)
     local missileFlying = (typeof(mVel) == "Vector3" and mVel.Magnitude > 40)
     if missileFlying then
         local rHat = rel0 / dist0
@@ -6484,9 +6577,10 @@ local function computeAdvancedMissileGuidance(mPos, mVel, targetPart, entry, cMo
 
     return interceptPos, tGo
 end
-
 local cachedMuzzleVeh, cachedMuzzleSeat, cachedMuzzlePart, cachedMuzzleT = nil, nil, nil, -100
 
+-- Seat-aware muzzle resolver: finds the exact muzzle/barrel/firepoint belonging to the player's current seat
+-- (essential for large Ships, Submarines, AC-130 Gunships, Helis, Planes & Multi-Turret Tanks!)
 local function resolveVehicleMuzzlePos(myVeh, mySeat, camPos)
     if not (myVeh and myVeh.Parent) then
         return camPos
@@ -6543,6 +6637,9 @@ local function resolveVehicleMuzzlePos(myVeh, mySeat, camPos)
     return camPos
 end
 
+-- Unified 100% Accurate AI Ballistic Intercept Solver (shared by AI Auto-Aim & Silent Aim!)
+-- Solves exact time-of-flight t from origin -> moving/accelerating target with real bullet speed,
+-- actual gravity/drop vector, own-vehicle flight latency, and ping compensation.
 local function computeExactBallisticIntercept(origin, targetPart, entry, cMode, projSpeed, accelVec, myVehVel, smoothedVelOverride)
     if not (targetPart and targetPart.Parent) then
         return origin + Vector3.new(0, 0, -100), 0
@@ -6557,11 +6654,13 @@ local function computeExactBallisticIntercept(origin, targetPart, entry, cMode, 
 
     local targetSpeed = targetVel.Magnitude
     local targetAccel = (entry and entry.obsAccel) or Vector3.zero
+    -- Adaptive acceleration weight: high for smoothly turning jets/helis/tanks, gentle for snappy infantry strafes
     local accelWeight = (targetSpeed > 45) and 0.50 or ((targetSpeed > 15) and 0.28 or 0.06)
     local speed = M.max(tonumber(projSpeed) or 2200, 150)
     local grav = (typeof(accelVec) == "Vector3") and accelVec or Vector3.zero
     local pingSec = M.clamp((Telemetry and Telemetry.livePing or 0) * 0.00045, 0, 0.065)
 
+    -- Compensate for our own vehicle moving during the tiny frame/ping delay before spawn (crucial for fast jets/helis!)
     local effOrigin = origin + (typeof(myVehVel) == "Vector3" and myVehVel * M.clamp(lastCombatDt, 0, 0.03) or Vector3.zero)
 
     local rel0 = targetPos - effOrigin
@@ -6604,9 +6703,24 @@ if type(LiveHookRefs) ~= "table" then
         autoTurret = false,
         noFallDamage = true,
         vehActive = false,
-        gunSilentActive = false,
-        gunAimPos = Vector3.zero,
-        gunTargetPart = nil,
+        silentActive = false,
+        silentAimPos = Vector3.zero,
+        silentTargetPart = nil,
+        silentTargetChar = nil,
+        wallbangParams = nil,
+        wallbangLastPart = nil,
+        localHeadPos = Vector3.zero,
+        localRootPos = Vector3.zero,
+        localPosValid = false,
+        localRayRedirs = 0,
+        isBloxFruits = false,
+        bfSkillPredict = true,
+        bfToolRemotes = {},
+        bfGunRemotes = {},
+        bfRegisterHitRemote = nil,
+        bfTargetDist = 9999,
+        localChar = nil,
+        lastBfScan = -100,
         hasRocketTarget = false,
         isGuided = false,
         cam = nil,
@@ -6649,6 +6763,7 @@ local function updateVehicleAimState(dt)
             LiveHookRefs.fireRocketRemote = ev:FindFirstChild("FireRocket") or LiveHookRefs.fireRocketRemote
             LiveHookRefs.wirePosRemote = ev:FindFirstChild("WirePos") or LiveHookRefs.wirePosRemote
         end
+        -- Strictly separate FireRocket vs RocketBulletHit vs WirePos remotes (prevents RocketBulletHit/ReloadRocket collision!)
         local rFireMap = {}
         local rHitMap = {}
         local rWireMap = {}
@@ -6775,41 +6890,138 @@ local function updateVehicleAimState(dt)
         LiveHookRefs.lastHitSetKey = nil
     end
 
-    local myVeh, mySeat = getLocalVehicleAndSeat()
-
-    -- On-foot universal gun Mouse/Ray silent aim fallback (supports non-FastCast guns in private games)
-    if not myVeh then
-        resetTurretAimState()
-        if Config.Active and Env.sneeky_silent_aim and cam and isHoldingWeaponTool() then
-            local getter = Env.__YUI_SILENT_GET_TARGET
-            local gPart, _, _, gPlr, _, gVeh = getter and getter(cam.CFrame.Position, false, false)
-            if gPart and gPart.Parent then
-                local gEntry = (gPlr and PlayerCache[gPlr]) or (gVeh and VehicleTargetCache[gVeh]) or nil
-                local lead = getPartVelocity(gPart, gEntry) * M.clamp(tonumber(dt) or 0.016, 0.004, 0.035)
-                LiveHookRefs.gunSilentActive = true
-                LiveHookRefs.gunTargetPart = gPart
-                LiveHookRefs.gunAimPos = gPart.Position + lead
-            else
-                LiveHookRefs.gunSilentActive = false
-                LiveHookRefs.gunTargetPart = nil
-            end
-        else
-            LiveHookRefs.gunSilentActive = false
-            LiveHookRefs.gunTargetPart = nil
-        end
-        return
+    -- Cache local character positions (pure-Lua data for universal & Blox Fruits __namecall redirects)
+    local myEntryNow = PlayerCache[Player]
+    local myCharNow = Player.Character
+    LiveHookRefs.localChar = myCharNow
+    local myHeadNow = (myEntryNow and myEntryNow.head and myEntryNow.head.Parent == myCharNow and myEntryNow.head) or (myCharNow and myCharNow:FindFirstChild("Head"))
+    local myRootNow = (myEntryNow and myEntryNow.root and myEntryNow.root.Parent == myCharNow and myEntryNow.root) or (myCharNow and myCharNow:FindFirstChild("HumanoidRootPart"))
+    if myHeadNow and myHeadNow.Parent then
+        LiveHookRefs.localHeadPos = myHeadNow.Position
+        LiveHookRefs.localRootPos = (myRootNow and myRootNow.Parent) and myRootNow.Position or myHeadNow.Position
+        LiveHookRefs.localPosValid = true
+    elseif myRootNow and myRootNow.Parent then
+        LiveHookRefs.localHeadPos = myRootNow.Position + Vector3.new(0, 1.5, 0)
+        LiveHookRefs.localRootPos = myRootNow.Position
+        LiveHookRefs.localPosValid = true
+    else
+        LiveHookRefs.localPosValid = false
     end
 
-    LiveHookRefs.gunSilentActive = false
-    LiveHookRefs.gunTargetPart = nil
+    -- Blox Fruits Tool & Combat Remote Pre-Cache (runs outside __namecall so hook stays 100% pure Lua O(1)!)
+    local isBFNow = Core.isBloxFruits()
+    LiveHookRefs.isBloxFruits = isBFNow
+    LiveHookRefs.bfSkillPredict = (Env.sneeky_bf_skill_predict ~= false)
+    if isBFNow and (now - (LiveHookRefs.lastBfScan or -100)) >= 0.35 then
+        LiveHookRefs.lastBfScan = now
+        local tMap = {}
+        local function scanToolBox(box)
+            if not box then return end
+            for _, item in ipairs(box:GetChildren()) do
+                if item:IsA("Tool") then
+                    for _, ch in ipairs(item:GetChildren()) do
+                        if ch:IsA("RemoteEvent") or ch:IsA("RemoteFunction") then
+                            local cLow = ch.Name:lower()
+                            if cLow == "leftclickremote" or cLow:find("leftclick", 1, true) then
+                                tMap[ch] = "leftclick"
+                            elseif cLow == "remoteevent" or cLow == "remotefunction" or cLow:find("skill", 1, true) or cLow:find("shoot", 1, true) or cLow:find("fire", 1, true) or cLow:find("attack", 1, true) then
+                                tMap[ch] = "skill"
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        scanToolBox(myCharNow)
+        scanToolBox(Player:FindFirstChildOfClass("Backpack"))
+        LiveHookRefs.bfToolRemotes = tMap
 
+        local gMap = {}
+        local mods = ReplicatedStorage:FindFirstChild("Modules")
+        local netDir = mods and mods:FindFirstChild("Net")
+        if netDir then
+            for _, ch in ipairs(netDir:GetChildren()) do
+                if ch:IsA("RemoteEvent") or ch:IsA("RemoteFunction") then
+                    local nl = ch.Name:lower()
+                    if nl:find("shootgun", 1, true) or nl:find("gunshoot", 1, true) or nl:find("firegun", 1, true) then
+                        gMap[ch] = true
+                    elseif nl == "re/registerhit" or nl:find("registerhit", 1, true) then
+                        LiveHookRefs.bfRegisterHitRemote = ch
+                    end
+                end
+            end
+        end
+        LiveHookRefs.bfGunRemotes = gMap
+    end
+
+    -- Universal & Blox Fruits Silent Aim Target Feed (powers Tool RemoteEvent, LeftClickRemote, ShootGunEvent, RegisterHit, Raycast, Camera & Mouse!)
     local wantAutoAim = (Env.sneeky_legacy_mm == true)
     local wantSilent = (Env.sneeky_silent_aim == true)
+    local myVeh, mySeat = getLocalVehicleAndSeat()
+
+    if Config.Active and wantSilent and cam then
+        local getterU = Env.__YUI_SILENT_GET_TARGET
+        if getterU then
+            local sOrigin = (myVeh and resolveVehicleMuzzlePos(myVeh, mySeat, cam.CFrame.Position)) or cam.CFrame.Position
+            local prefPart = isBFNow and (Env.sneeky_aimbot_part or "HumanoidRootPart") or "Head"
+            local sPart, _, sChar, sPlr, sMode, sVeh = getterU(sOrigin, myVeh ~= nil, false, prefPart)
+            if sPart and sPart.Parent then
+                local sEntry = (sPlr and PlayerCache[sPlr]) or (sVeh and VehicleTargetCache[sVeh]) or (sChar and Runtime.BloxFruits.npcCache[sChar]) or nil
+                local sVel = getPartVelocity(sPart, sEntry)
+                local distFromMe = LiveHookRefs.localPosValid and (sPart.Position - LiveHookRefs.localRootPos).Magnitude or (sPart.Position - cam.CFrame.Position).Magnitude
+                local leadSec
+                if isBFNow then
+                    if Env.sneeky_bf_skill_predict ~= false then
+                        -- Blox Fruits skill & gun projectile lead (scales smoothly with distance + ping, capped so skills never overshoot!)
+                        local pingSec = M.clamp((Telemetry and Telemetry.livePing or 0) * 0.00055, 0, 0.09)
+                        local travelSec = M.clamp(distFromMe / 480, 0, 0.24)
+                        leadSec = M.clamp(pingSec + travelSec, 0, 0.28)
+                    else
+                        leadSec = 0
+                    end
+                else
+                    leadSec = M.clamp((Telemetry and Telemetry.livePing or 0) * 0.00035 + M.clamp(dt or 0.016, 0.004, 0.04) * 0.5, 0, 0.065)
+                end
+                local predPos = sPart.Position + sVel * leadSec
+                LiveHookRefs.silentActive = true
+                LiveHookRefs.silentAimPos = predPos
+                LiveHookRefs.silentTargetPart = sPart
+                LiveHookRefs.silentTargetChar = sChar
+                LiveHookRefs.bfTargetDist = distFromMe
+                if Env.sneeky_wallbang and LiveHookRefs.wallbangLastPart ~= sPart then
+                    LiveHookRefs.wallbangLastPart = sPart
+                    local wbp = RaycastParams.new()
+                    wbp.FilterType = Enum.RaycastFilterType.Include
+                    wbp.FilterDescendantsInstances = {sPart}
+                    wbp.IgnoreWater = true
+                    wbp.RespectCanCollide = false
+                    LiveHookRefs.wallbangParams = wbp
+                end
+            else
+                LiveHookRefs.silentActive = false
+                LiveHookRefs.silentTargetPart = nil
+                LiveHookRefs.silentTargetChar = nil
+                LiveHookRefs.bfTargetDist = 9999
+            end
+        end
+    else
+        LiveHookRefs.silentActive = false
+        LiveHookRefs.silentTargetPart = nil
+        LiveHookRefs.silentTargetChar = nil
+        LiveHookRefs.bfTargetDist = 9999
+    end
+
+    -- Runs whenever AI Auto-Aim OR Silent Aim is enabled while inside ANY vehicle/heli/plane/ship/sub/turret
     if not (Config.Active and (wantAutoAim or wantSilent) and cam) then
         resetTurretAimState()
         return
     end
 
+    if not myVeh then
+        resetTurretAimState()
+        return
+    end
+    -- Always precache stock turret stats outside __namecall so RegisterTurretHit sanitization is instant & pure Lua!
     if GunMods.precacheVehicleStock then
         pcall(GunMods.precacheVehicleStock, myVeh)
     end
@@ -6817,7 +7029,7 @@ local function updateVehicleAimState(dt)
         pcall(GunMods.boostGuidedMissileTurnSpeed, myVeh, wantAutoAim)
     end
 
-    local vehClass = getLocalVehicleClass(myVeh, mySeat)
+    local vehClass, isGunnerSeat = getLocalVehicleClass(myVeh, mySeat)
     local camPos = cam.CFrame.Position
     local originPos = resolveVehicleMuzzlePos(myVeh, mySeat, camPos)
     local getter = Env.__YUI_SILENT_GET_TARGET
@@ -6826,6 +7038,7 @@ local function updateVehicleAimState(dt)
         return
     end
 
+    -- Check live rocket/wire-guided missile state for THIS vehicle (dynamic range/speed flight window for 2000-4000 studs!)
     local rocketSpd, rocketGrav, isWireGuided, rocketMaxRange, rocketTurnSpd = 560, Vector3.zero, false, 4000, 80
     if GunMods.getVehicleRocketProfile then
         rocketSpd, rocketGrav, isWireGuided, rocketMaxRange, rocketTurnSpd = GunMods.getVehicleRocketProfile(myVeh, true, MissileTracker.lastPodHint)
@@ -6843,6 +7056,8 @@ local function updateVehicleAimState(dt)
     local recentWireLaunch = isWireGuided and (MissileTracker.simActive or (now - MissileTracker.lastTime) <= maxFlightSec)
     local isGuidingMissile = (liveMissile ~= nil) or recentWireLaunch
 
+    -- Anti-Flicker Target Lock Hysteresis:
+    -- While a manual/wire-guided missile is in flight, NEVER let a passing enemy hijack lock mid-flight!
     local cPart, cChar, cPlr, cMode, cVeh = nil, nil, nil, nil, nil
     if isGuidingMissile and VehicleAimState.lockedTargetPart and VehicleAimState.lockedTargetPart.Parent then
         local lockAlive = true
@@ -6870,6 +7085,7 @@ local function updateVehicleAimState(dt)
             cPart, cChar, cPlr, cMode, cVeh = gPart, gChar, gPlr, gMode, gVeh
             VehicleAimState.lastLockSeenTime = now
         elseif (now - VehicleAimState.lastLockSeenTime) <= 0.35 and VehicleAimState.lockedTargetPart and VehicleAimState.lockedTargetPart.Parent then
+            -- Brief 0.35s occlusion memory so moving behind a tree/pole doesn't jerk the turret away
             local lockAlive = true
             if VehicleAimState.lockedTargetPlr then
                 local le = PlayerCache[VehicleAimState.lockedTargetPlr]
@@ -6894,6 +7110,7 @@ local function updateVehicleAimState(dt)
         return
     end
 
+    -- If Wallbang is ON and we have a locked enemy player, force direct HEAD lock immediately!
     if Env.sneeky_wallbang and cPlr then
         local pe = PlayerCache[cPlr]
         local headP = (pe and pe.head and pe.head.Parent) and pe.head or (cChar and cChar:FindFirstChild("Head"))
@@ -6915,6 +7132,7 @@ local function updateVehicleAimState(dt)
     VehicleAimState.lockedTargetEntry = entry
     local frameDt = M.clamp(tonumber(dt) or lastCombatDt or (1 / 60), 0.001, 0.1)
 
+    -- Dual-EMA Velocity + Acceleration Filter using 100% real target velocity (Jets, Helis, Tanks, Drones, Infantry!)
     local rawVel = getPartVelocity(cPart, entry)
     local missileAimPart = resolveMissileImpactPart(cPart, cChar, cVeh, entry) or cPart
     if missileAimPart ~= cPart then
@@ -6945,6 +7163,7 @@ local function updateVehicleAimState(dt)
         VehicleAimState.smoothedVel = newV
     end
 
+    -- Real projectile speed & gravity/drop calibration for guns/cannons
     local projSpeed, shellDrop = 2200, 0.025
     local accelVec = nil
     if VehicleAimState.liveCastVeh == myVeh and (now - (VehicleAimState.liveCastTime or -100)) <= 6.0 and VehicleAimState.liveCastSpeed then
@@ -6974,6 +7193,7 @@ local function updateVehicleAimState(dt)
     local smoothedAim = VehicleAimState.smoothedAimPos:Lerp(exactIntercept, posAlpha)
     VehicleAimState.smoothedAimPos = smoothedAim
 
+    -- Match exact Air vs Ground rocket pod if vehicle has multiple pods (e.g. Stryker Air 750 vs Ground 550)
     local targetIsAir = (missileAimPart.Position.Y - originPos.Y) > 45 or rawVel.Magnitude > 95
     if GunMods.getVehicleRocketProfile and not MissileTracker.simActive then
         local prefWire = not targetIsAir
@@ -6984,6 +7204,7 @@ local function updateVehicleAimState(dt)
         end
     end
 
+    -- 100% Accurate Guided Missile Guidance (0-4000 studs, Curved-Arc Jet/Heli Intercept + Dead-Reckoning In-Flight Sim!)
     local launchIntercept = computeAdvancedMissileGuidance(
         originPos, nil, missileAimPart, entry, cMode, rocketSpd, rocketGrav, rocketTurnSpd,
         myVehVel, VehicleAimState.smoothedVel, VehicleAimState.smoothedAccel, cChar, cVeh, myVeh
@@ -6998,6 +7219,7 @@ local function updateVehicleAimState(dt)
             liveMissile.lastPos, liveMissile.vel, missileAimPart, entry, cMode, rocketSpd, rocketGrav, rocketTurnSpd,
             myVehVel, VehicleAimState.smoothedVel, VehicleAimState.smoothedAccel, cChar, cVeh, myVeh
         )
+        -- Actively steer client-simulated unanchored missile smoothly onto exact intercept point!
         if wantAutoAim and liveMissile.part and liveMissile.part.Parent and not liveMissile.part.Anchored then
             local mPart = liveMissile.part
             local toTarget = wireGuideRaw - mPart.Position
@@ -7012,6 +7234,7 @@ local function updateVehicleAimState(dt)
             end
         end
     elseif MissileTracker.simActive then
+        -- Dead-reckoning step: keeps tGo shrinking accurately from 2000 studs down to 0 at impact!
         local simDt = M.clamp(now - (MissileTracker.simLastT or now), 0.001, 0.08)
         MissileTracker.simLastT = now
         local sSpd = M.max(MissileTracker.simSpd or rocketSpd, 180)
@@ -7031,6 +7254,7 @@ local function updateVehicleAimState(dt)
         MissileTracker.simPos = MissileTracker.simPos + MissileTracker.simVel * simDt
         curMissilePos = MissileTracker.simPos
         if (MissileTracker.simPos - missileAimPart.Position).Magnitude <= 14 then
+            -- Reached target proximity: stay dead-center until RocketBulletHit fires
             wireGuideRaw = missileAimPart.Position
         end
     end
@@ -7095,6 +7319,7 @@ local function updateVehicleAimState(dt)
         LiveHookRefs.targetHitSet[cPart] = true
     end
     LiveHookRefs.vehActive = true
+    -- Physically steer turrets, wire-guided missiles, helis, planes, ships & subs when AI Auto-Aim is ON
     LiveHookRefs.allowMouseAim = wantAutoAim
     LiveHookRefs.aimPos = activeAimPos
     LiveHookRefs.exactAimPos = exactIntercept
@@ -7109,6 +7334,15 @@ local function disconnectPostConns(item)
         pcall(function() item.postRsConn:Disconnect() end)
         item.postRsConn = nil
     end
+end
+
+local function removeHomingItem(targetItem)
+    for i = #ActiveHomingCasts, 1, -1 do
+        if ActiveHomingCasts[i] == targetItem then
+            table.remove(ActiveHomingCasts, i)
+        end
+    end
+    disconnectPostConns(targetItem)
 end
 
 local function clearActiveHomingCasts()
@@ -7156,6 +7390,7 @@ local function reaimCastEntry(item, dt)
         local totalRuntime = tonumber(st.TotalRuntime) or 0
         local trajs = st.Trajectories
 
+        -- Live predicted Head/Target position with velocity + acceleration lead
         local basePos = c.Position
         local tVel = getPartVelocity(c, entry)
         local tAcc = (entry and entry.obsAccel) or Vector3.zero
@@ -7185,6 +7420,7 @@ local function reaimCastEntry(item, dt)
         local newVel = nil
 
         if item.fixedSpeed then
+            -- Vehicle / Turret / C-RAM Homing at exact server-valid speed (zero gravity when Wallbang ON!)
             local fSpd = item.fixedSpeed
             local interceptPos = computeExactBallisticIntercept(curPos, c, entry, item.mode, fSpd, desiredAcc, Vector3.zero, tVel)
             local vec = interceptPos - curPos
@@ -7193,6 +7429,7 @@ local function reaimCastEntry(item, dt)
                 newVel = (vec / d) * fSpd
             end
         else
+            -- Infantry Gun 1-Frame Precision Snap Homing (leads moving targets so even 300-stud/s jet riders get Headshotted!)
             local leadT = M.clamp(safeDt * 0.85, 0.004, 0.04)
             local livePos = basePos + tVel * leadT + tAcc * (0.5 * leadT * leadT * 0.25)
             local vec = livePos - curPos
@@ -7293,6 +7530,30 @@ local function startHomingAndVelocityLoops()
                 end
             end
         end
+        -- Track live velocity for Blox Fruits NPCs, Bosses & Sea Beasts (for Skill Prediction & Aimbot lead)
+        if Core.isBloxFruits() and (Env.sneeky_silent_aim or Env.sneeky_aimbot) and Env.sneeky_bf_target_type ~= "Players" then
+            local npcCache = Runtime.BloxFruits.npcCache
+            local curTargetNpc = (LiveHookRefs.silentTargetChar and not Players:GetPlayerFromCharacter(LiveHookRefs.silentTargetChar) and LiveHookRefs.silentTargetChar)
+                or (Runtime.Aimbot and Runtime.Aimbot.currentNpc)
+            if curTargetNpc and curTargetNpc.Parent then
+                local nPart = curTargetNpc:FindFirstChild("HumanoidRootPart") or curTargetNpc:FindFirstChild("Head") or curTargetNpc.PrimaryPart
+                if nPart then
+                    local rec = npcCache[curTargetNpc]
+                    if not rec then rec = {}; npcCache[curTargetNpc] = rec end
+                    local posNow = nPart.Position
+                    if rec.lastTrackPos and dt and dt > 0.0001 and dt < 0.25 then
+                        local rawVel = (posNow - rec.lastTrackPos) / dt
+                        if rawVel.Magnitude < 1800 then
+                            rec.obsVel = rec.obsVel and rec.obsVel:Lerp(rawVel, 0.55) or rawVel
+                        else
+                            rec.obsVel = nil
+                        end
+                    end
+                    rec.lastTrackPos = posNow
+                end
+            end
+        end
+        -- Track observed velocity & centripetal acceleration for Drones/UAVs, AC-130 Gunships & Submarines
         if Env.sneeky_lock_submarines or Env.sneeky_lock_ac130 or Env.sneeky_lock_drones then
             local vehList = TrackedSubAndAC130
             for i = 1, #vehList do
@@ -7439,6 +7700,7 @@ local function restoreRocketUpvalueProxies()
 end
 
 local function enableLegacyRocketMetamethodHook()
+    -- Immediately neutralize any older v15/v35 metamethod hook left in the same server
     Env.__YUI_WT_LIVE_REFS_V15 = nil
     Env.__YUI_WT_LIVE_REFS_V36 = LiveHookRefs
 
@@ -7506,6 +7768,7 @@ local function enableLegacyRocketMetamethodHook()
         return changed and clone or tbl, changed
     end
 
+    -- 100% Pure-Lua __namecall handler: ZERO Roblox :Method() calls, ZERO require(), ZERO Raycast()!
     Env.__YUI_WT_NC_HANDLER_V36 = function(oldNc, self, method, ...)
         local refs = Env.__YUI_WT_LIVE_REFS_V36
         if not refs or not refs.active or refs.purchaseOpen then
@@ -7523,6 +7786,7 @@ local function enableLegacyRocketMetamethodHook()
                 local rName = getSafeInstName(self)
                 local rl = rName and rName:lower() or ""
 
+                -- 1. No Fall Damage remote guard
                 if refs.noFallDamage and rl ~= "" then
                     if rl:find("fall", 1, true) and (rl:find("dmg", 1, true) or rl:find("damage", 1, true) or rl:find("hurt", 1, true)) then
                         blockCall = true
@@ -7534,6 +7798,7 @@ local function enableLegacyRocketMetamethodHook()
                     return
                 end
 
+                -- 2. Pure-Lua stock-stats sanitizer (keeps server stats valid on RegisterTurretHit arg5!)
                 if GunMods.sanitizeRemoteArgs and GunMods.sanitizeRemoteArgs(args, nArgs, rName) then
                     modified = true
                 end
@@ -7558,18 +7823,125 @@ local function enableLegacyRocketMetamethodHook()
                     notifyLocalRocketLaunched(origHint, lblHint, rNameHint, refs, dirHint, podHint)
                 end
 
-                if isTurretAim and refs.autoTurret and refs.vehActive and refs.allowMouseAim and nArgs >= 1 then
+                -- 2b. BLOX FRUITS NATIVE SILENT AIM (Tool Skills Z/X/C/V/F · LeftClickRemote M1 · ShootGunEvent · RegisterHit)
+                local bfToolKind = refs.isBloxFruits and refs.bfToolRemotes and refs.bfToolRemotes[self] or nil
+                local bfIsGun = refs.isBloxFruits and refs.bfGunRemotes and refs.bfGunRemotes[self] == true
+                local bfIsRegHit = refs.isBloxFruits and refs.bfRegisterHitRemote ~= nil and rawequal(self, refs.bfRegisterHitRemote)
+
+                if bfToolKind and refs.silentAim and refs.silentActive and nArgs >= 1 then
+                    local aimPt = refs.silentAimPos
+                    local tPart = refs.silentTargetPart
+                    local origPos = refs.localPosValid and refs.localRootPos or refs.camPos
+                    local delta = aimPt - origPos
+                    local unitD = delta.Magnitude > 0.001 and delta.Unit or Vector3.new(0, 0, -1)
+
+                    if bfToolKind == "leftclick" then
+                        -- Blox Fruits Fruit/Gun/Sword M1 LeftClickRemote(directionVec, combo, ...)
+                        for i = 1, M.min(nArgs, 3) do
+                            local v = args[i]
+                            if typeof(v) == "Vector3" then
+                                local vm = v.Magnitude
+                                args[i] = (vm > 0.01 and vm <= 2.5) and (unitD * vm) or aimPt
+                                Runtime.BloxFruits.m1Redirs += 1
+                                modified = true
+                                break
+                            elseif typeof(v) == "CFrame" then
+                                args[i] = CFrame.lookAt(v.Position, aimPt)
+                                Runtime.BloxFruits.m1Redirs += 1
+                                modified = true
+                                break
+                            end
+                        end
+                    else
+                        -- Blox Fruits Tool Skill RemoteEvent (Z/X/C/V/F skills, guns, fruits, swords, melee)
+                        local skillChanged = false
+                        for i = 1, M.min(nArgs, 5) do
+                            local v = args[i]
+                            local tv = typeof(v)
+                            if tv == "Vector3" then
+                                local vm = v.Magnitude
+                                if vm > 0.01 and vm <= 2.5 then
+                                    args[i] = unitD * vm
+                                    skillChanged = true
+                                elseif vm > 2.5 then
+                                    args[i] = aimPt
+                                    skillChanged = true
+                                end
+                            elseif tv == "CFrame" then
+                                args[i] = CFrame.lookAt(v.Position, aimPt)
+                                skillChanged = true
+                            elseif tv == "Instance" and tPart and tPart.Parent and v ~= Player and v ~= refs.localChar then
+                                args[i] = tPart
+                                skillChanged = true
+                            end
+                        end
+                        if skillChanged then
+                            Runtime.BloxFruits.skillRedirs += 1
+                            modified = true
+                        end
+                    end
+                elseif bfIsGun and refs.silentAim and refs.silentActive and nArgs >= 1 then
+                    -- Blox Fruits Gun Remote (RE/ShootGunEvent: position Vector3 + optional hit parts table)
+                    local aimPt = refs.silentAimPos
+                    local tPart = refs.silentTargetPart
+                    local gunChanged = false
+                    for i = 1, M.min(nArgs, 4) do
+                        local v = args[i]
+                        local tv = typeof(v)
+                        if tv == "Vector3" and v.Magnitude > 2.5 then
+                            args[i] = aimPt
+                            gunChanged = true
+                        elseif tv == "CFrame" then
+                            args[i] = CFrame.lookAt(v.Position, aimPt)
+                            gunChanged = true
+                        elseif tv == "table" and tPart and tPart.Parent then
+                            args[i] = {tPart}
+                            gunChanged = true
+                        end
+                    end
+                    if gunChanged then
+                        Runtime.BloxFruits.gunRedirs += 1
+                        modified = true
+                    end
+                elseif bfIsRegHit and refs.silentAim and refs.silentActive and nArgs >= 2 then
+                    -- Blox Fruits Melee / Sword / Fruit M1 RegisterHit(primaryPart, {{enemyModel, part}, ...}, ...)
+                    local tPart = refs.silentTargetPart
+                    local tChar = refs.silentTargetChar
+                    local maxMeleeRange = refs.wallbang and 180 or 75
+                    if tPart and tPart.Parent and tChar and tChar.Parent and (refs.bfTargetDist or 9999) <= maxMeleeRange then
+                        args[1] = tPart
+                        if type(args[2]) == "table" then
+                            local newList = {}
+                            local already = false
+                            for idx, item in ipairs(args[2]) do
+                                newList[idx] = item
+                                if type(item) == "table" and item[1] == tChar then
+                                    already = true
+                                end
+                            end
+                            if not already then
+                                newList[#newList + 1] = {tChar, tPart}
+                            end
+                            args[2] = newList
+                        end
+                        Runtime.BloxFruits.hitRedirs += 1
+                        modified = true
+                    end
+                -- 3. Direct TurretAim Guidance (physical turret + wire missile tracking on ALL vehicles)
+                elseif isTurretAim and refs.autoTurret and refs.vehActive and refs.allowMouseAim and nArgs >= 1 then
                     local guidePt = refs.missileGuiding and refs.wireGuidePt or refs.aimPos
                     if typeof(args[1]) == "Vector3" and guidePt and guidePt.Magnitude > 1 then
                         args[1] = guidePt
                         RocketProxyStats.turretAimRedirs += 1
                         modified = true
                     end
+                -- 3b. 100% Accurate Universal RocketBulletHit Snap-On-Target (any arg order, BasePart/Vector3/table!)
                 elseif isRocketHit and allowRocketRedir and nArgs >= 1 then
-                    local rec = nil
+                    local lbl, rec = nil, nil
                     for i = 1, M.min(nArgs, 6) do
                         local a = args[i]
                         if type(a) == "string" and MissileTracker.launched[a] then
+                            lbl = a
                             rec = MissileTracker.launched[a]
                             MissileTracker.launched[a] = nil
                             break
@@ -7615,6 +7987,7 @@ local function enableLegacyRocketMetamethodHook()
                             modified = true
                         end
                     end
+                -- 4. Universal RegisterTurretHit Override (pure-Lua precomputed refs.targetPart & refs.targetHitSet!)
                 elseif isRegisterTurretHit and refs.silentAim and nArgs >= 4 and typeof(args[4]) == "table" then
                     local tPart = refs.targetPart
                     if tPart and tPart.Parent then
@@ -7641,6 +8014,7 @@ local function enableLegacyRocketMetamethodHook()
                             modified = true
                         end
                     end
+                -- 5. WirePos Guidance
                 elseif isWire and allowRocketRedir and refs.hasRocketTarget and nArgs >= 1 then
                     local guidePt = (refs.wireGuidePt and refs.wireGuidePt.Magnitude > 1) and refs.wireGuidePt or refs.rocketAimPt
                     for i = 1, M.min(nArgs, 4) do
@@ -7659,6 +8033,7 @@ local function enableLegacyRocketMetamethodHook()
                             end
                         end
                     end
+                -- 6. FireRocket:FireServer(tbl) + loose-arg rocket redirect (pure Lua, zero require/raycast!)
                 elseif isFireRocket and allowRocketRedir and refs.hasRocketTarget and nArgs >= 1 then
                     if typeof(args[1]) == "table" then
                         local rTbl = args[1]
@@ -7731,33 +8106,81 @@ local function enableLegacyRocketMetamethodHook()
             if blockCall then
                 return nil
             end
+            -- ALWAYS restore namecall method before calling oldNc (modified OR unmodified!)
             if setnamecallmethod then setnamecallmethod(method) end
             if modified and args then
                 return oldNc(self, table.unpack(args, 1, nArgs))
             end
             return oldNc(self, ...)
-        elseif (method == "ViewportPointToRay" or method == "ScreenPointToRay") and not refs.textBoxFocused and refs.cam and rawequal(self, refs.cam) then
-            local aimPt = nil
-            if refs.autoTurret and refs.vehActive and refs.allowMouseAim then
-                aimPt = refs.missileGuiding and refs.wireGuidePt or refs.aimPos
-            elseif refs.gunSilentActive and refs.silentAim then
-                aimPt = refs.gunAimPos
-            end
-            if aimPt then
-                local x, y = ...
-                if type(x) == "number" and type(y) == "number" then
-                    local dx1, dy1 = x - refs.scX, y - refs.scY
-                    local dx2, dy2 = x - refs.vpX, y - refs.vpY
-                    local dx3, dy3 = x - refs.mrX, y - refs.mrY
-                    local dx4, dy4 = x - refs.miX, y - refs.miY
-                    local isCenterRay = ((dx1 * dx1 + dy1 * dy1) <= 40000 or (dx2 * dx2 + dy2 * dy2) <= 40000)
-                    local isCursorRay = (not refs.overHub) and ((dx3 * dx3 + dy3 * dy3) <= 40000 or (dx4 * dx4 + dy4 * dy4) <= 40000)
-                    if isCenterRay or isCursorRay then
-                        local delta = aimPt - refs.camPos
-                        local mag = delta.Magnitude
-                        if mag > 0.001 then
-                            return Ray.new(refs.camPos, delta / mag)
+        elseif method == "Raycast" and refs.silentAim and refs.silentActive and not refs.overHub and not refs.textBoxFocused and rawequal(self, workspace) then
+            local origin, direction, params = ...
+            if typeof(origin) == "Vector3" and typeof(direction) == "Vector3" then
+                local dMag = direction.Magnitude
+                if dMag >= 14 and not (dMag < 30 and (direction.Y / dMag) < -0.92) then
+                    local nearCam = (origin - refs.camPos).Magnitude <= 35
+                    local nearChar = refs.localPosValid and ((origin - refs.localHeadPos).Magnitude <= 35 or (origin - refs.localRootPos).Magnitude <= 35)
+                    if nearCam or nearChar then
+                        local aimPt = refs.silentAimPos
+                        local toTgt = aimPt - origin
+                        local tMag = toTgt.Magnitude
+                        if tMag > 0.05 then
+                            local newDir = (toTgt / tMag) * M.max(dMag, tMag + 25)
+                            local useParams = (refs.wallbang and refs.wallbangParams) and refs.wallbangParams or params
+                            refs.localRayRedirs = (refs.localRayRedirs or 0) + 1
+                            if setnamecallmethod then setnamecallmethod(method) end
+                            return oldNc(self, origin, newDir, useParams)
                         end
+                    end
+                end
+            end
+        elseif (method == "FindPartOnRay" or method == "FindPartOnRayWithIgnoreList" or method == "FindPartOnRayWithWhitelist")
+            and refs.silentAim and refs.silentActive and not refs.overHub and not refs.textBoxFocused and rawequal(self, workspace) then
+            local ray = ...
+            if typeof(ray) == "Ray" then
+                local origin = ray.Origin
+                local direction = ray.Direction
+                local dMag = direction.Magnitude
+                if dMag >= 14 and not (dMag < 30 and (direction.Y / dMag) < -0.92) then
+                    local nearCam = (origin - refs.camPos).Magnitude <= 35
+                    local nearChar = refs.localPosValid and ((origin - refs.localHeadPos).Magnitude <= 35 or (origin - refs.localRootPos).Magnitude <= 35)
+                    if nearCam or nearChar then
+                        local toTgt = refs.silentAimPos - origin
+                        local tMag = toTgt.Magnitude
+                        if tMag > 0.05 then
+                            local newRay = Ray.new(origin, (toTgt / tMag) * M.max(dMag, tMag + 25))
+                            refs.localRayRedirs = (refs.localRayRedirs or 0) + 1
+                            local nRest = select("#", ...)
+                            if setnamecallmethod then setnamecallmethod(method) end
+                            if nRest >= 2 then
+                                return oldNc(self, newRay, select(2, ...))
+                            end
+                            return oldNc(self, newRay)
+                        end
+                    end
+                end
+            end
+        elseif (method == "ViewportPointToRay" or method == "ScreenPointToRay")
+            and ((refs.autoTurret and refs.vehActive and refs.allowMouseAim) or (refs.silentAim and refs.silentActive))
+            and not refs.textBoxFocused and refs.cam and rawequal(self, refs.cam) then
+            local x, y = ...
+            if type(x) == "number" and type(y) == "number" then
+                local dx1, dy1 = x - refs.scX, y - refs.scY
+                local dx2, dy2 = x - refs.vpX, y - refs.vpY
+                local dx3, dy3 = x - refs.mrX, y - refs.mrY
+                local dx4, dy4 = x - refs.miX, y - refs.miY
+                local isCenterRay = ((dx1 * dx1 + dy1 * dy1) <= 40000 or (dx2 * dx2 + dy2 * dy2) <= 40000)
+                local isCursorRay = (not refs.overHub) and ((dx3 * dx3 + dy3 * dy3) <= 40000 or (dx4 * dx4 + dy4 * dy4) <= 40000)
+                if isCenterRay or isCursorRay then
+                    local aimPt
+                    if refs.vehActive and refs.autoTurret and refs.allowMouseAim then
+                        aimPt = refs.missileGuiding and refs.wireGuidePt or refs.aimPos
+                    else
+                        aimPt = refs.silentAimPos
+                    end
+                    local delta = aimPt - refs.camPos
+                    local mag = delta.Magnitude
+                    if mag > 0.001 then
+                        return Ray.new(refs.camPos, delta / mag)
                     end
                 end
             end
@@ -7771,17 +8194,17 @@ local function enableLegacyRocketMetamethodHook()
         local refs = Env.__YUI_WT_LIVE_REFS_V36
         if refs and refs.active and not refs.textBoxFocused and not refs.purchaseOpen
             and refs.localMouse and rawequal(self, refs.localMouse) then
-            local useVeh = refs.autoTurret and refs.vehActive and refs.allowMouseAim and (refs.missileGuiding or not refs.overHub)
-            local useGun = (not useVeh) and refs.gunSilentActive and refs.silentAim and (not refs.overHub)
-            if useVeh or useGun then
+            local vehMode = (refs.autoTurret and refs.vehActive and refs.allowMouseAim)
+            local footMode = (not vehMode) and (refs.silentAim and refs.silentActive)
+            if (vehMode and (refs.missileGuiding or not refs.overHub)) or (footMode and not refs.overHub) then
                 if k == "Target" then
-                    local tP = useVeh and refs.targetPart or refs.gunTargetPart
-                    if tP and tP.Parent then
-                        return tP
+                    local tp = vehMode and refs.targetPart or refs.silentTargetPart
+                    if tp and tp.Parent then
+                        return tp
                     end
                     return oldIdx(self, k)
                 end
-                local aimPt = useVeh and (refs.missileGuiding and refs.wireGuidePt or refs.aimPos) or refs.gunAimPos
+                local aimPt = vehMode and (refs.missileGuiding and refs.wireGuidePt or refs.aimPos) or refs.silentAimPos
                 local delta = aimPt - refs.camPos
                 local mag = delta.Magnitude
                 if mag > 0.001 then
@@ -7811,6 +8234,8 @@ local function enableLegacyRocketMetamethodHook()
         end
         local method = getnamecallmethod()
         if method ~= "InvokeServer" and method ~= "FireServer"
+            and method ~= "Raycast"
+            and method ~= "FindPartOnRay" and method ~= "FindPartOnRayWithIgnoreList" and method ~= "FindPartOnRayWithWhitelist"
             and method ~= "ViewportPointToRay" and method ~= "ScreenPointToRay" then
             return oldNc(self, ...)
         end
@@ -7841,6 +8266,9 @@ local function enableLegacyRocketMetamethodHook()
 end
 
 local function setupWarTycoonVehicleAimHooks()
+    -- GAMEPASS-SAFE BY DEFAULT (v15):
+    -- Does NOT touch game.__namecall or game.__index unless user explicitly enables "Legacy Rocket/Turret Hook"!
+    -- Runs pure-Lua RocketSystem upvalue/module/bindable hooks automatically so gamepass purchases ALWAYS work.
     Env.__YUI_WT_LIVE_REFS = nil
     Env.__YUI_WT_LIVE_REFS_V10 = nil
     Env.__YUI_WT_LIVE_REFS_V11 = nil
@@ -7864,6 +8292,7 @@ local function setupWarTycoonVehicleAimHooks()
                 return false
             end
         end
+        -- Handle table payload FireRocket(tbl)
         if typeof(args[1]) == "table" then
             local tbl = args[1]
             local orig = LiveHookRefs.rocketOrigin
@@ -8051,6 +8480,7 @@ local function setupWarTycoonVehicleAimHooks()
     end
 
     local function hookRocketModules()
+        -- Leave RocketFireVisuals & RocketBehavior untouched so missile visuals/physics are never altered.
         local rsRocket = ReplicatedStorage:FindFirstChild("RocketSystem")
         if not rsRocket then return end
         if type(getconnections) == "function" then
@@ -8087,7 +8517,6 @@ local function setupWarTycoonVehicleAimHooks()
 
     return true
 end
-
 local function setupWarTycoonBulletHook()
     local inAcHandler = false
     Env.__YUI_AC_HANDLER = function(oldFn, caster, origin, direction, velocity, castDataPacket, ...)
@@ -8098,6 +8527,7 @@ local function setupWarTycoonBulletHook()
         GunMods.Stats.acCalls += 1
 
         local myVehNow = getLocalVehicleAndSeat()
+        local matchedTurret = nil
         local isVehicleOrTurretShot = (myVehNow ~= nil)
         if not isVehicleOrTurretShot then
             for _, tm in ipairs(getLocalTycoonTurrets(false)) do
@@ -8105,6 +8535,7 @@ local function setupWarTycoonBulletHook()
                     local okP, tCF = pcall(tm.GetPivot, tm)
                     if okP and tCF and (origin - tCF.Position).Magnitude <= 180 then
                         isVehicleOrTurretShot = true
+                        matchedTurret = tm
                         break
                     end
                 end
@@ -8114,6 +8545,7 @@ local function setupWarTycoonBulletHook()
             or (typeof(velocity) == "Vector3" and velocity.Magnitude > 1 and velocity.Magnitude)
             or nil
 
+        -- Live-calibrate AI Auto-Aim with the EXACT speed & gravity of the currently firing Tank/Heli/Plane/Ship/Sub weapon!
         if isVehicleOrTurretShot and myVehNow and origCastSpeed then
             VehicleAimState.liveCastVeh = myVehNow
             VehicleAimState.liveCastSpeed = origCastSpeed
@@ -8129,6 +8561,8 @@ local function setupWarTycoonBulletHook()
                 GunMods.Stats.acSilent += 1
                 local useWallbang = (Env.sneeky_wallbang == true)
 
+                -- Wallbang 100% Headshot Guarantee: if targeting ANY player (even inside tank/jet/heli/car),
+                -- force the target part directly to their Head and ignore vehicle-first rules!
                 if useWallbang and cPlr then
                     local pe = PlayerCache[cPlr]
                     local strictHead = (pe and pe.head and pe.head.Parent) and pe.head or (cChar and cChar:FindFirstChild("Head"))
@@ -8157,6 +8591,8 @@ local function setupWarTycoonBulletHook()
                 local shotSpeed
 
                 if isVehicleOrTurretShot then
+                    -- Vehicle / Tank / Heli / Plane / Ship / Sub / Turret / C-RAM:
+                    -- Exact stock speed + exact acceleration match (zero gravity when Wallbang ON, real gravity when OFF!)
                     shotSpeed = origCastSpeed or 2200
                     local _, mySeatNow = getLocalVehicleAndSeat()
                     local myVehVel = (mySeatNow and mySeatNow:IsA("BasePart")) and mySeatNow.AssemblyLinearVelocity or Vector3.zero
@@ -8165,6 +8601,8 @@ local function setupWarTycoonBulletHook()
                         and VehicleAimState.smoothedVel or nil
                     aimPoint = computeExactBallisticIntercept(origin, c, entry, cMode, shotSpeed, effectiveAccel, myVehVel, velHint)
                 else
+                    -- Infantry Guns (Rifles / Snipers / SMGs / Shotguns / Pistols):
+                    -- 1-frame velocity + acceleration lead so even 300-stud/s jets/helis/cars get Headshotted on Frame 1!
                     local tVel = getPartVelocity(c, entry)
                     local tAcc = (entry and entry.obsAccel) or Vector3.zero
                     local leadT = M.clamp(safeDt * 0.90, 0.006, 0.042)
@@ -8185,6 +8623,8 @@ local function setupWarTycoonBulletHook()
 
                 local targetParams, pierceFn = nil, nil
                 if useWallbang and not useVehicleHit then
+                    -- WALLBANG ON (100% Headshot): ONLY the enemy's exact Head exists in the raycast world!
+                    -- Pierces all walls, mountains, Base Shields, tanks, planes, helis, water & hats straight into Head!
                     targetParams = RaycastParams.new()
                     targetParams.FilterType = Enum.RaycastFilterType.Include
                     targetParams.FilterDescendantsInstances = {c}
@@ -8195,6 +8635,7 @@ local function setupWarTycoonBulletHook()
                         return not (hitInst and (hitInst == c or hitInst:IsDescendantOf(c)))
                     end
                 elseif useVehicleHit then
+                    -- Unmanned Submarine / AC-130 OR Armored Vehicle (Wallbang OFF): hit the vehicle hull/hitbox cleanly
                     targetParams = RaycastParams.new()
                     targetParams.FilterType = Enum.RaycastFilterType.Include
                     targetParams.FilterDescendantsInstances = {cVeh or c}
@@ -8208,6 +8649,7 @@ local function setupWarTycoonBulletHook()
                         return false
                     end
                 elseif useWindowPierce then
+                    -- Penetrable vehicle window / glass (Wallbang OFF): headshot cleanly through glass into exact Head
                     targetParams = RaycastParams.new()
                     targetParams.FilterType = Enum.RaycastFilterType.Include
                     targetParams.FilterDescendantsInstances = {c}
@@ -8219,6 +8661,7 @@ local function setupWarTycoonBulletHook()
                     end
                 end
 
+                -- ALWAYS extend MaxDistance = 9e9 for TRUE Infinite Range kills
                 local hasOrigParams, origParams = false, nil
                 local hasOrigPierce, origPierce = false, nil
                 local hasOrigMaxDist, origMaxDist = false, nil
@@ -8260,6 +8703,8 @@ local function setupWarTycoonBulletHook()
                                 castObj:SetAcceleration(Vector3.zero)
                             end
                         end)
+                        -- Arm live homing on ALL infantry shots AND ALL vehicle/turret shots (Wallbang + long-range Silent Aim)
+                        -- Vehicle shots stay at exact server-valid fixedSpeed so damage is 100% real and never drops!
                         if (not isVehicleOrTurretShot) or useWallbang or useWindowPierce or useVehicleHit or distToTarget > 55 then
                             ActiveHomingCasts[#ActiveHomingCasts + 1] = {
                                 cast = castObj,
@@ -8285,21 +8730,16 @@ local function setupWarTycoonBulletHook()
             end
         end
 
+        -- Bullet Speed mod removed cleanly
+
         inAcHandler = false
         return oldFn(caster, origin, direction, velocity, castDataPacket, ...)
     end
 
     pcall(setupWarTycoonVehicleAimHooks)
 
-    local function setHookStatus(msg)
-        Runtime.HookStatus = msg
-        if type(Runtime.OnHookStatus) == "function" then
-            pcall(Runtime.OnHookStatus, msg)
-        end
-    end
-
     if not (type(hookfunction) == "function" and type(require) == "function") then
-        setHookStatus("Aim Lock + Universal Ray/Mouse Hook Active (No hookfunction)")
+        Runtime.HookStatus = "Executor missing hookfunction/require"
         return false, Runtime.HookStatus
     end
 
@@ -8313,59 +8753,55 @@ local function setupWarTycoonBulletHook()
         if not okReq or type(ac) ~= "table" or type(rawget(ac, "new")) ~= "function" then
             return false
         end
-        local origNew = rawget(ac, "new")
-        local okHook, hookedOld = pcall(function()
-            local old
-            old = hookfunction(origNew, newcclosure(function(caster, origin, direction, velocity, castDataPacket, ...)
-                local handler = Env.__YUI_AC_HANDLER
-                if handler then
-                    return handler(old, caster, origin, direction, velocity, castDataPacket, ...)
-                end
-                return old(caster, origin, direction, velocity, castDataPacket, ...)
-            end))
-            return old
-        end)
-        if okHook and type(hookedOld) == "function" then
-            hookedMods[acMod] = true
-            return true
-        end
-        return false
+        hookedMods[acMod] = true
+        local old
+        old = clonefunction(hookfunction(rawget(ac, "new"), newcclosure(function(caster, origin, direction, velocity, castDataPacket, ...)
+            local handler = Env.__YUI_AC_HANDLER
+            if handler then
+                return handler(old, caster, origin, direction, velocity, castDataPacket, ...)
+            end
+            return old(caster, origin, direction, velocity, castDataPacket, ...)
+        end)))
+        return true
     end
 
-    local bfs = ReplicatedStorage:FindFirstChild("BulletFireSystem") or ReplicatedStorage:WaitForChild("BulletFireSystem", 2.5)
-    local fcr = bfs and (bfs:FindFirstChild("FastCastRedux") or bfs:WaitForChild("FastCastRedux", 2.5))
-    local acMod = fcr and (fcr:FindFirstChild("ActiveCast") or fcr:WaitForChild("ActiveCast", 2.5))
+    local bfs = ReplicatedStorage:FindFirstChild("BulletFireSystem")
+    local fcr = bfs and bfs:FindFirstChild("FastCastRedux")
+    local acMod = fcr and fcr:FindFirstChild("ActiveCast")
     local primaryOk = acMod and hookSingleActiveCastModule(acMod)
 
-    local foundExtra = false
-    for _, rootBox in ipairs({ReplicatedStorage, Player:FindFirstChild("PlayerScripts"), Player.Character, Player:FindFirstChildOfClass("Backpack")}) do
-        if rootBox then
-            for _, inst in ipairs(rootBox:GetDescendants()) do
-                if inst:IsA("ModuleScript") and inst.Name == "ActiveCast" then
-                    if hookSingleActiveCastModule(inst) then
-                        foundExtra = true
-                    end
+    task.spawn(function()
+        for _, inst in ipairs(ReplicatedStorage:GetDescendants()) do
+            if inst:IsA("ModuleScript") and (inst.Name == "ActiveCast" or inst.Name == "FastCastRedux") then
+                if hookSingleActiveCastModule(inst) then
+                    Env.__YUI_WT_HOOKED = true
+                    Runtime.HookStatus = "Universal Raycast + Mouse + Camera + FastCast Active"
                 end
             end
         end
-    end
+    end)
 
     Core.trackCombat(ReplicatedStorage.DescendantAdded:Connect(function(inst)
-        if inst:IsA("ModuleScript") and inst.Name == "ActiveCast" then
+        if inst:IsA("ModuleScript") and (inst.Name == "ActiveCast" or inst.Name == "FastCastRedux") then
             task.defer(hookSingleActiveCastModule, inst)
         end
     end))
 
-    if primaryOk or foundExtra then
+    if primaryOk or Env.__YUI_WT_HOOKED then
         Env.__YUI_WT_HOOKED = true
-        setHookStatus("ActiveCast + AimLock + Turrets + Rockets Active")
-        return true
-    elseif RocketProxyStats.legacyHooked then
-        setHookStatus("Universal Gun AimLock + Mouse/Ray Silent Aim Active")
+        Runtime.HookStatus = "Universal Raycast + Mouse + Camera + FastCast Active"
         return true
     end
-    setHookStatus("AimLock Active (No FastCast ActiveCast in this game)")
-    return false, Runtime.HookStatus
+    if Core.isBloxFruits() then
+        Runtime.HookStatus = RocketProxyStats.legacyHooked
+            and "Blox Fruits Native: Skills (Z/X/C/V/F) · M1 · Guns · Camlock · NPCs Active"
+            or "Blox Fruits Camera Aimbot Active (Executor limited metamethod hook)"
+    else
+        Runtime.HookStatus = RocketProxyStats.legacyHooked
+            and "Universal Raycast + Mouse + Camera Silent Aim & Aimbot Active"
+            or "Universal Camera Aimbot Active (Executor limited metamethod hook)"
+    end
+    return true, Runtime.HookStatus
 end
 
 ----------------------------------------------------------------
@@ -8572,7 +9008,7 @@ end
 ----------------------------------------------------------------
 local VehicleESPModule = {}
 do
-    local MAX_HIGHLIGHTS = 30
+    local MAX_HIGHLIGHTS = 30 -- Stay under Roblox's 31-Highlight renderer cap
     local KILLCAM_FILL    = Color3.fromRGB(255, 42, 42)
     local KILLCAM_OUTLINE = Color3.fromRGB(255, 220, 220)
 
@@ -8844,6 +9280,7 @@ do
     end
 end
 
+
 ----------------------------------------------------------------
 -- Visuals (Korblox Right Leg & Headless Head)
 ----------------------------------------------------------------
@@ -8863,6 +9300,7 @@ do
         local upper = isR6 and char:FindFirstChild("Right Leg") or (char:FindFirstChild("RightUpperLeg") or char:FindFirstChild("Right Leg"))
         if not (upper and upper:IsA("BasePart")) then return end
 
+        -- Hide R6/R15 right leg parts with Transparency + LocalTransparencyModifier so TransparencyController never flickers them back
         for _, ln in ipairs(KORB.Limbs) do
             local limb = char:FindFirstChild(ln)
             if limb and limb:IsA("BasePart") then
@@ -8880,6 +9318,7 @@ do
             end
         end
 
+        -- On R6, hide any CharacterMesh targeting RightLeg so package leg meshes do not render over the stump
         if isR6 then
             for _, ch in ipairs(char:GetChildren()) do
                 if ch:IsA("CharacterMesh") and ch.BodyPart == Enum.BodyPart.RightLeg then
@@ -8915,6 +9354,7 @@ do
             local weld = Instance.new("Weld", stump)
             weld.Part0 = upper
             weld.Part1 = stump
+            -- R6 Right Leg is 2 studs tall (hip is at +1.0); place stump neatly at the hip joint (+0.62)
             local yOff = isR6 and ((upper.Size.Y * 0.5) - 0.38) or ((upper.Size.Y * 0.5) - 0.35)
             weld.C0 = CFrame.new(0, yOff, 0)
             stump.Parent = char
@@ -9327,6 +9767,7 @@ do
         local camCF = cam and cam.CFrame or root.CFrame
         local targetCF = CFrame.new(root.Position, root.Position + camCF.LookVector)
 
+        -- Modern LinearVelocity + AlignOrientation flight (zero-fling) with BodyVelocity fallback
         local useModern = true
         if not (CharPhysics.flyAtt and CharPhysics.flyAtt.Parent == root) then
             if CharPhysics.flyLinVel then pcall(function() CharPhysics.flyLinVel:Destroy() end); CharPhysics.flyLinVel = nil end
@@ -9364,6 +9805,7 @@ do
         local rawSpd = tonumber(Config.FlySpeed) or 80
         local speed = (rawSpd == M.huge) and 2500 or M.max(0, rawSpd)
 
+        -- Dual input: direct PC WASD/Space/Shift/Ctrl/E/Q + Mobile thumbstick & Jump
         local wishVec = Vector3.zero
         local typing = (UIS:GetFocusedTextBox() ~= nil)
         if not typing then
@@ -9433,18 +9875,20 @@ do
             CharPhysics.fallRayParams.FilterDescendantsInstances = {char}
             local hit = workspace:Raycast(root.Position, Vector3.new(0, -14, 0), CharPhysics.fallRayParams)
             if hit then
+                -- Cushion landing impact right before touching ground so physics-based fall damage triggers 0 dmg
                 root.AssemblyLinearVelocity = Vector3.new(vel.X, -24, vel.Z)
                 if state == Enum.HumanoidStateType.Freefall then
                     pcall(function() hum:ChangeState(Enum.HumanoidStateType.Running) end)
                 end
             elseif vel.Y < -110 then
+                -- Cap terminal fall velocity so sudden stream-in floor hits never trigger lethal delta
                 root.AssemblyLinearVelocity = Vector3.new(vel.X, -110, vel.Z)
             end
         end
     end
 
     local function isWaterPart(inst)
-        if not inst:IsA("BasePart") or inst:IsA("Terrain") then return false end
+        if not inst:IsA("BasePart") then return false end
         local n = inst.Name:lower()
         return n:find("water") or n:find("ocean") or n:find("sea") or n:find("lake") or n:find("river")
     end
@@ -9591,8 +10035,8 @@ do
         end
         CharPhysics.applyWalkSpeed()
     end
-end
 
+end
 ----------------------------------------------------------------
 -- Performance Telemetry & Optimizer Engine (from Perf Stats)
 ----------------------------------------------------------------
@@ -9751,6 +10195,7 @@ do
         end)
     end
 
+    -- Real Luau-native Memory Purge (prunes dead caches, stale trackers & temporary buffers; Luau has no collectgarbage("step"))
     function Perf.purgeMemory()
         local beforeKb = collectgarbage("count")
         local now = M.clock()
@@ -9769,13 +10214,11 @@ do
                     cleared += 1
                 end
             end
-            if MissileTracker and type(MissileTracker.activeList) == "table" then
-                for i = #MissileTracker.activeList, 1, -1 do
-                    local rec = MissileTracker.activeList[i]
-                    if not (rec and rec.inst and rec.inst.Parent) or (now - (rec.born or 0)) > 8.0 then
-                        table.remove(MissileTracker.activeList, i)
-                        cleared += 1
-                    end
+            for i = #ActiveGuidedMissiles, 1, -1 do
+                local rec = ActiveGuidedMissiles[i]
+                if not (rec and rec.inst and rec.inst.Parent) or (now - (rec.born or 0)) > 8.0 then
+                    table.remove(ActiveGuidedMissiles, i)
+                    cleared += 1
                 end
             end
             if #GunMods.RecentRemotes > 4 then
@@ -9913,7 +10356,7 @@ do
     end
 
     local function makePotato(inst)
-        if not (inst and inst.Parent) or inst:IsA("Terrain") then return end
+        if not (inst and inst.Parent) then return end
         if inst:IsA("SurfaceAppearance") then
             if isCharacterDescendant(inst) then return end
             if not potatoBackup[inst] then
@@ -10127,6 +10570,7 @@ do
         end
     end
 
+    -- AI Performance Mode v4: Real Luau-Native 6-Stage Adaptive Neural Governor (Zero-GFX, Zero Invalid GC Calls)
     function Perf.setAIPerfMode(on)
         if aiPerfConn then aiPerfConn:Disconnect(); aiPerfConn = nil end
         if on then
@@ -10314,11 +10758,12 @@ local function startPerfAndCharLoops()
         lastSampleT = now
         Perf.luaHeapMb = curKb / 1024
 
+        -- Recompute true 1% Low, 0.1% Low & Stability from 180-frame ring buffer
         local cnt = Perf.frameRingCount
         if cnt >= 15 then
             local sorted = table.create(cnt)
             for i = 1, cnt do sorted[i] = Perf.frameRing[i] end
-            table.sort(sorted)
+            table.sort(sorted) -- ascending dtMs; worst frames are at the end
             local idx1 = M.clamp(M.ceil(cnt * 0.99), 1, cnt)
             local idx01 = cnt
             local sum1, n1 = 0, 0
@@ -10375,6 +10820,7 @@ local function startPerfAndCharLoops()
             Telemetry.liveRawFPS = M.max(1, M.floor(Telemetry.smoothFPS + 0.5))
             Telemetry.liveFrameMs = Telemetry.smoothFrameMs
 
+            -- Push into 180-frame ring buffer for exact 1% / 0.1% lows
             Perf.frameRingIdx = (Perf.frameRingIdx % 180) + 1
             Perf.frameRing[Perf.frameRingIdx] = instMs
             if Perf.frameRingCount < 180 then Perf.frameRingCount += 1 end
@@ -10533,6 +10979,11 @@ end
 
 ----------------------------------------------------------------
 -- War Tycoon Auto Farm Module v4
+--   • Buys ALL Cash & Rebirth (1–10) Upgrades when Cash is Enough OR Button is GREEN (Zero Left Behind!)
+--   • Strictly Blocks Invite Friends, Spin/Wheel, Gamepass/Robux, Tasks/Operations/Missions, Medals & Social Pads
+--   • Rebirth 1–10 Tier Matching (Clicks Rebirth 1..10 Buttons Matching Player Rebirths; 10+ = Buy Everything!)
+--   • Automatic Base Cash Claim When Cash Isn't Enough for Next Upgrade (Main Base Only — NEVER Bunker!)
+--   • Auto-Stops Upgrade Base at 100% Completion + $500K Auto Rebirth
 ----------------------------------------------------------------
 local FarmModule = {
     statusText       = "Idle — Enable Auto Upgrade, Auto Collect or Auto Rebirth",
@@ -10555,8 +11006,8 @@ local FarmModule = {
 
 do
     local REBIRTH_COST = 500000
-    local INTERNAL_EMPTY_COLLECT_WAIT = 2.5
-    local STANDALONE_COLLECT_WAIT = 5.0
+    local INTERNAL_EMPTY_COLLECT_WAIT = 2.5 -- Internal anti-spam pause only if collector gave $0
+    local STANDALONE_COLLECT_WAIT = 5.0     -- Interval when ONLY Auto Collect is ON (Auto Upgrade OFF)
     local farmGen = 0
     local failedButtons = setmetatable({}, {__mode = "k"})
     local cachedCollectorPart = nil
@@ -10696,6 +11147,7 @@ do
         return false
     end
 
+    -- Locates the MAIN base cash collector inside Tycoon.Essentials (NEVER inside the Bunker!)
     function FarmModule.findBaseCashCollector(tycoon)
         if not (tycoon and tycoon.Parent) then return nil end
         if cachedCollectorTycoon == tycoon and cachedCollectorPart and cachedCollectorPart.Parent and cachedCollectorPart:IsDescendantOf(tycoon) then
@@ -10822,6 +11274,8 @@ do
         end
     end
 
+    -- Reliable Physical Teleport + Deep Overlap Dwell + Wiggle + Confirm Loop
+    -- Ensures EVERY green/affordable Cash & Rebirth button actually gets clicked by the server!
     local function reliableTeleportAndPress(hrp, pad, rootModel, returnAfter, confirmFn, maxDwellSec)
         if not (hrp and hrp.Parent and pad and pad.Parent) then
             return false, "NoPart"
@@ -10849,6 +11303,7 @@ do
             end)
         end
 
+        -- Land right onto the pad surface so legs/HRP directly intersect the TouchTransmitter
         snapTo(Vector3.new(primaryPad.Position.X, padTopY + 1.55, primaryPad.Position.Z), -12)
         pulseTouchInterest(char, hrp, touchParts)
 
@@ -10877,6 +11332,7 @@ do
             local elapsed = M.clock() - t0
             if stepStage == 0 and elapsed >= 0.14 and primaryPad.Parent then
                 stepStage = 1
+                -- Step deeper onto exact pad center
                 snapTo(Vector3.new(primaryPad.Position.X, padTopY + 0.95, primaryPad.Position.Z), -15)
                 pulseTouchInterest(char, hrp, touchParts)
             elseif stepStage == 1 and elapsed >= 0.30 and primaryPad.Parent then
@@ -10971,6 +11427,9 @@ do
         return btnModel.PrimaryPart or btnModel:FindFirstChildWhichIsA("BasePart")
     end
 
+    -- Surgical Non-Cash Denylist:
+    --   Blocks ONLY Invite Friends, Spin/Prize Wheel, Gamepass/Robux, Tasks/Operations/Missions, Medals & Social pads!
+    --   Checked ONLY on explicit attributes/ValueBases and Button Name + GUI Text (NEVER random descendant part names like Wheel/Spin!).
     local FORBIDDEN_BTN_ATTRS = {
         "Gamepass", "GamePass", "GamepassId", "GamePassId", "ProductId", "DevProduct", "Robux",
         "Mission", "Missions", "Operation", "Operations", "Task", "Tasks", "Quest", "Challenge",
@@ -11003,6 +11462,7 @@ do
         return str:find("%f[%w]" .. word .. "%f[%W]") ~= nil
     end
 
+    -- Checks ANY visible neon/glow/head/pad part inside the button for War Tycoon's GREEN affordable glow!
     local function isButtonVisiblyGreen(btnModel, pad)
         local function isPartGreen(p)
             if not (p and p:IsA("BasePart") and p.Transparency < 0.92) then return false end
@@ -11022,15 +11482,19 @@ do
         return false
     end
 
+    -- Only checks the button's Neon/Gradient glow strip (NEVER decorative base parts) for Gamepass Blue or Operation/Spin Yellow!
+    -- NEVER rejects a button that is Green, Rebirth 1–10, or has an explicit '$' Cash price!
     local function isDisallowedNeonGlow(btnModel)
         for _, pref in ipairs({"Neon", "Gradient", "Glow"}) do
             local p = btnModel:FindFirstChild(pref)
             if p and p:IsA("BasePart") and p.Transparency < 0.92 then
                 local c = p.Color
                 local r, g, b = c.R, c.G, c.B
+                -- Pure Gamepass Blue / Cyan (excludes Purple where r >= 0.40 and Green where g > b*1.15)
                 if b >= 0.62 and b > (r + 0.28) and r < 0.34 and g < 0.78 then
                     return true
                 end
+                -- Pure Operation / Task / Spin Yellow-Gold-Orange (excludes Green where g > r*1.10)
                 if r >= 0.72 and g >= 0.46 and b <= 0.24 and r >= (g * 0.92) then
                     return true
                 end
@@ -11039,6 +11503,7 @@ do
         return false
     end
 
+    -- Detects exact Rebirth tier (1, 2, 3, 4, 5, 6, 7, 8, 9, 10) from attributes, ValueBases (number OR string!), name & GUI text!
     local function detectRebirthTier(btnModel, textParts)
         local reqReb = 0
         local function acceptTier(n)
@@ -11092,6 +11557,7 @@ do
         return reqReb
     end
 
+    -- STRICT Cash & Rebirth (1..10) Upgrade Filter (ZERO Missed Real Upgrades!)
     local function extractCashOrRebirthButton(btnModel, playerRebirths)
         local pad = findButtonTouchPad(btnModel)
         if not (pad and pad.Parent) then return nil end
@@ -11112,10 +11578,12 @@ do
         if btnModel:IsA("BasePart") and btnModel.Transparency < 0.92 then
             hasVisiblePart = true
         end
+        -- Skip completely hidden/unspawned tech-tree buttons (not active yet!)
         if not hasVisiblePart and not hasVisibleGui then
             return nil
         end
 
+        -- 1. Reject by explicit forbidden attributes / ValueBases (ONLY ValueBases/attributes — never decorative parts!)
         local function hasForbiddenAttrOrVal(inst)
             for _, badField in ipairs(FORBIDDEN_BTN_ATTRS) do
                 local av = inst:GetAttribute(badField)
@@ -11143,6 +11611,7 @@ do
             end
         end
 
+        -- 2. Reject Invite Friends, Spin/Wheel, Gamepass/Robux, Tasks/Operations/Missions, Medals using ONLY button Name + GUI Text!
         local bnLow = btnModel.Name:lower():gsub("^%s+", ""):gsub("%s+$", "")
         if bnLow == "rebirth" or bnLow == "rebirthbutton" or bnLow == "rebirthpad" then
             return nil
@@ -11159,15 +11628,18 @@ do
             end
         end
         for _, txt in ipairs(textParts) do
+            -- Progress counters like "0/3" (Invite 0/3 Friends) or "0/10" (Operation 0/10) are NEVER Cash/Rebirth upgrades!
             if txt:match("%d+%s*/%s*%d+") then
                 return nil
             end
         end
 
+        -- 3. Detect Rebirth Tier (1..10) & Green affordable glow
         local reqRebirth = detectRebirthTier(btnModel, textParts)
         local isRebirthBtn = (reqRebirth >= 1 and reqRebirth <= 10)
         local isGreen = isButtonVisiblyGreen(btnModel, pad)
 
+        -- 4. Extract Cash Price (checks btnModel, child Folders/Configs/Parts, attributes, ValueBases AND GUI text!)
         local price = nil
         local hasExplicitCash = false
         local function readPriceFrom(inst)
@@ -11210,6 +11682,8 @@ do
             end
         end
 
+        -- 5. Color safety guard ONLY when button has NO explicit Cash price, is NOT Rebirth 1..10, and is NOT Green!
+        --    (Guarantees real Cash/Rebirth/Green upgrades are NEVER falsely dropped by color!)
         if not isGreen and not isRebirthBtn and not hasExplicitCash and isDisallowedNeonGlow(btnModel) then
             return nil
         end
@@ -11260,6 +11734,7 @@ do
         return false
     end
 
+    -- Recursively collects ALL button containers inside the player's Tycoon (Main Base, Floors, Bunker, Oil Rig, etc.)
     local function collectAllButtonFolders(tycoon)
         local folders, seen = {}, {}
         local function addF(f)
@@ -11270,23 +11745,19 @@ do
         end
         addF(tycoon:FindFirstChild("UnpurchasedButtons"))
         addF(tycoon:FindFirstChild("Buttons"))
-        local function walk(node, depth)
-            if depth > 3 then return end
-            for _, ch in ipairs(node:GetChildren()) do
-                if (ch:IsA("Folder") or ch:IsA("Model")) and ch.Name ~= "PurchasedObjects" and ch.Name ~= "Essentials" then
-                    local nl = ch.Name:lower()
-                    if nl == "unpurchasedbuttons" or nl == "buttons" then
-                        addF(ch)
-                    elseif ch:IsA("Folder") then
-                        walk(ch, depth + 1)
-                    end
+        for _, d in ipairs(tycoon:GetDescendants()) do
+            if d:IsA("Folder") or d:IsA("Model") then
+                local nl = d.Name:lower()
+                if nl == "unpurchasedbuttons" or nl == "buttons" then
+                    addF(d)
                 end
             end
         end
-        walk(tycoon, 0)
         return folders
     end
 
+    -- Scans ALL eligible Cash & Rebirth (1..10) buttons across ALL tycoon button folders (any nesting depth!):
+    --   Marks a button buyable if (cash >= price) OR (button is visibly GREEN)!
     function FarmModule.scanUpgradeButtons(tycoon, cash, rebirths)
         if not (tycoon and tycoon.Parent) then
             FarmModule.cachedAvail = 0
@@ -11399,6 +11870,7 @@ do
         return cachedGuiComplete, cachedGuiPercent
     end
 
+    -- Detects 100% Base Completion via Tycoon values, PlayerGui progress, and 0 remaining Cash/Rebirth buttons!
     function FarmModule.checkBaseCompletion(tycoon, remainingEligible)
         if not (tycoon and tycoon.Parent) then
             FarmModule.cachedCompletion = 0
@@ -11573,6 +12045,7 @@ do
                         local isComplete, compPct = FarmModule.checkBaseCompletion(tycoon, remainingEligible)
                         local now = M.clock()
 
+                        -- 1. Handle 100% Base Completion
                         if isComplete then
                             if wantBuy and not wantRebirth then
                                 Config.AutoBuyUpgrades = false
@@ -11605,8 +12078,11 @@ do
                                 end
                                 FarmModule.statusText = "Base 100% Complete · Auto Collecting"
                             end
+
+                        -- 2. Base < 100%: Buy ALL Green / Affordable Cash & Rebirth (1–10) Upgrades, Auto-Claim When Cash Isn't Enough!
                         else
                             if wantBuy then
+                                -- Automatically claim base money whenever cash is NOT enough to buy any upgrade (no typed cooldown!)
                                 if #buyable == 0 and wantCollect then
                                     local minWait = (uncol > 0 or lastCollectGotCash) and 1.2 or INTERNAL_EMPTY_COLLECT_WAIT
                                     if (now - lastCollectTime) >= minWait then
@@ -11625,6 +12101,7 @@ do
                                         local boughtThisCycle = 0
                                         local didTP = false
 
+                                        -- Buy ALL currently buyable / green buttons so NO single upgrade is left behind!
                                         for i = 1, M.min(#buyable, 24) do
                                             if not (Config.Active and Config.AutoBuyUpgrades and FarmModule.running and myFarmGen == farmGen) then
                                                 break
@@ -11669,6 +12146,7 @@ do
                                                         failedButtons[item.model] = f
                                                     end
                                                 else
+                                                    -- Out of cash mid-sweep! Automatically claim base cash immediately if Auto Collect is ON!
                                                     if wantCollect and (M.clock() - lastCollectTime) >= 1.2 then
                                                         FarmModule.collectMoneyOnce(false)
                                                     end
@@ -11693,6 +12171,7 @@ do
                                     end
                                 end
                             elseif wantCollect then
+                                -- Standalone Auto Collect (when Auto Upgrade Base is OFF)
                                 if (now - lastCollectTime) >= STANDALONE_COLLECT_WAIT then
                                     FarmModule.collectMoneyOnce(true)
                                 end
@@ -11718,9 +12197,440 @@ do
     end
 end
 
+----------------------------------------------------------------
+-- Universal Gun / Weapon Aimbot (PC + Mobile, 0-100 Stickiness, Easy Target Switch)
+----------------------------------------------------------------
+do
+    local AB = Runtime.Aimbot
+    local RENDER_STEP_NAME = "YuiUniversalGunAimbot"
+    local PART_CYCLE = {"Head", "Torso", "HumanoidRootPart", "Closest"}
+    local MODE_CYCLE = {"Always", "Hold RMB", "While Firing"}
+
+    local function stickinessToAlpha(stickiness, dt)
+        local s = M.clamp(tonumber(stickiness) or 65, 0, 100) / 100
+        if s <= 0 then return 0 end
+        if s >= 0.995 then return 1 end
+        local rate60 = M.clamp((s ^ 2.15) * 0.92 + s * 0.06, 0.005, 0.98)
+        return 1 - (1 - rate60) ^ (M.clamp(dt or (1 / 60), 0.001, 0.1) * 60)
+    end
+
+    function AB.getCandidates()
+        local cam = workspace.CurrentCamera
+        if not cam then return {} end
+        local origin = cam.CFrame.Position
+        local screenRef = getAimScreenCenter(cam)
+        local fovSize = tonumber(Env.sneeky_fov_size) or 140
+        local isInfFov = (fovSize == math.huge or fovSize >= 1e9)
+        local maxFovDist = isInfFov and math.huge or fovSize
+        local prefPart = Env.sneeky_aimbot_part or "Head"
+        local isBF = Core.isBloxFruits()
+        local bfMode = isBF and tostring(Env.sneeky_bf_target_type or "Both") or "Players"
+        local wantPlrs = (not isBF) or (bfMode == "Players" or bfMode == "Both")
+        local wantNpcs = isBF and (bfMode == "NPCs" or bfMode == "Both")
+        local out = {}
+
+        if wantPlrs then
+            for _, plr in ipairs(Players:GetPlayers()) do
+                if plr ~= Player and plr.Parent and not Core.isTeammatePlayer(plr) then
+                    local entry = PlayerCache[plr] or refreshPlayerCacheEntry(plr)
+                    local char = (entry and entry.char and entry.char.Parent) and entry.char or plr.Character
+                    if char and char.Parent then
+                        local hum = (entry and entry.hum and entry.hum.Parent == char) and entry.hum or char:FindFirstChildOfClass("Humanoid")
+                        if (not hum or hum.Health > 0) and not ((entry and entry.ff) or isPlayerShielded(plr, char, hum)) then
+                            local part = Core.pickPlayerAimPart(char, entry, prefPart, cam, screenRef)
+                            if part and part.Parent then
+                                local vp = cam:WorldToViewportPoint(part.Position)
+                                local sd = (vp.Z > 0) and (Vector2.new(vp.X, vp.Y) - screenRef).Magnitude or (10000 + (part.Position - origin).Magnitude)
+                                if isInfFov or (vp.Z > 0 and sd <= maxFovDist * 1.25) then
+                                    local okHit, hitPart = resolveTargetHitMode(origin, part, char, entry)
+                                    if okHit and hitPart and hitPart.Parent then
+                                        out[#out + 1] = {plr = plr, npc = nil, char = char, part = hitPart, entry = entry, name = (plr.DisplayName ~= "" and plr.DisplayName) or plr.Name, score = isInfFov and (hitPart.Position - origin).Magnitude or sd}
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        if wantNpcs then
+            local bossPri = (Env.sneeky_bf_lock_bosses ~= false)
+            for _, folder in ipairs(Core.getBloxFruitsNpcFolders()) do
+                if folder and folder.Parent then
+                    for _, npc in ipairs(folder:GetChildren()) do
+                        if npc:IsA("Model") and npc ~= Player.Character then
+                            local hum = npc:FindFirstChildOfClass("Humanoid")
+                            if not hum or hum.Health > 0 then
+                                local part = Core.pickNpcAimPart(npc, prefPart, cam, screenRef)
+                                if part and part.Parent then
+                                    local vp = cam:WorldToViewportPoint(part.Position)
+                                    local sd = (vp.Z > 0) and (Vector2.new(vp.X, vp.Y) - screenRef).Magnitude or (10000 + (part.Position - origin).Magnitude)
+                                    if isInfFov or (vp.Z > 0 and sd <= maxFovDist * 1.25) then
+                                        local okHit, hitPart = resolveTargetHitMode(origin, part, npc, nil)
+                                        if okHit and hitPart and hitPart.Parent then
+                                            local sc = isInfFov and (hitPart.Position - origin).Magnitude or sd
+                                            if bossPri and Core.isBloxFruitsBossModel(npc, hum) then sc = sc * 0.72 end
+                                            out[#out + 1] = {plr = nil, npc = npc, char = npc, part = hitPart, entry = nil, name = npc.Name, score = sc}
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        table.sort(out, function(a, b) return a.score < b.score end)
+        return out
+    end
+
+    function AB.updateFloatingLabel()
+        if AB.floatTitle and AB.floatTitle.Parent then
+            local lockTag = ((AB.manualPlr or AB.manualNpc) and "🔒 ") or "🎯 "
+            AB.floatTitle.Text = M.fmtStr("%s%s (%s)", lockTag, tostring(AB.currentName or "Auto"), tostring(Env.sneeky_aimbot_part or "Head"))
+        end
+    end
+
+    function AB.cycleTarget()
+        local list = AB.getCandidates()
+        if #list == 0 then
+            local cam = workspace.CurrentCamera
+            local origin = (cam and cam.CFrame.Position) or Vector3.zero
+            local isBF = Core.isBloxFruits()
+            local bfMode = isBF and tostring(Env.sneeky_bf_target_type or "Both") or "Players"
+            if (not isBF) or bfMode == "Players" or bfMode == "Both" then
+                for _, plr in ipairs(Players:GetPlayers()) do
+                    if plr ~= Player and plr.Parent and not Core.isTeammatePlayer(plr) then
+                        local entry = PlayerCache[plr] or refreshPlayerCacheEntry(plr)
+                        local char = (entry and entry.char and entry.char.Parent) and entry.char or plr.Character
+                        local hum = char and char:FindFirstChildOfClass("Humanoid")
+                        if char and char.Parent and (not hum or hum.Health > 0) and not isPlayerShielded(plr, char, hum) then
+                            local part = Core.pickPlayerAimPart(char, entry, Env.sneeky_aimbot_part or "Head", cam, cam and getAimScreenCenter(cam) or nil)
+                            if part and part.Parent then
+                                list[#list + 1] = {plr = plr, npc = nil, char = char, part = part, entry = entry, name = (plr.DisplayName ~= "" and plr.DisplayName) or plr.Name, score = (part.Position - origin).Magnitude}
+                            end
+                        end
+                    end
+                end
+            end
+            if isBF and (bfMode == "NPCs" or bfMode == "Both") then
+                for _, folder in ipairs(Core.getBloxFruitsNpcFolders()) do
+                    if folder and folder.Parent then
+                        for _, npc in ipairs(folder:GetChildren()) do
+                            if npc:IsA("Model") and npc ~= Player.Character then
+                                local hum = npc:FindFirstChildOfClass("Humanoid")
+                                if not hum or hum.Health > 0 then
+                                    local part = Core.pickNpcAimPart(npc, Env.sneeky_aimbot_part or "Head", cam, cam and getAimScreenCenter(cam) or nil)
+                                    if part and part.Parent then
+                                        list[#list + 1] = {plr = nil, npc = npc, char = npc, part = part, entry = nil, name = npc.Name, score = (part.Position - origin).Magnitude}
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            table.sort(list, function(a, b) return a.score < b.score end)
+        end
+
+        if #list == 0 then
+            AB.manualPlr = nil
+            AB.manualNpc = nil
+            AB.currentPlr = nil
+            AB.currentNpc = nil
+            AB.currentPart = nil
+            AB.currentName = "No Enemy"
+            AB.updateFloatingLabel()
+            if AB.onTargetChanged then pcall(AB.onTargetChanged) end
+            return nil
+        end
+
+        local curKey = AB.manualPlr or AB.manualNpc or AB.currentPlr or AB.currentNpc
+        local nextIdx = 1
+        if curKey then
+            for i = 1, #list do
+                if (list[i].plr or list[i].npc) == curKey then
+                    nextIdx = (i % #list) + 1
+                    break
+                end
+            end
+        end
+
+        local pick = list[nextIdx]
+        AB.manualPlr = pick.plr
+        AB.manualNpc = pick.npc
+        AB.currentPlr = pick.plr
+        AB.currentNpc = pick.npc
+        AB.currentPart = pick.part
+        AB.currentName = pick.name
+        AB.lastSwitchT = M.clock()
+        Core.playMeowSFX()
+        AB.updateFloatingLabel()
+        if AB.onTargetChanged then pcall(AB.onTargetChanged) end
+        return pick.plr or pick.npc
+    end
+
+    function AB.clearTarget()
+        AB.manualPlr = nil
+        AB.manualNpc = nil
+        AB.manualVeh = nil
+        AB.currentNpc = nil
+        AB.currentName = "Auto"
+        AB.lastSwitchT = 0
+        AB.updateFloatingLabel()
+        if AB.onTargetChanged then pcall(AB.onTargetChanged) end
+    end
+
+    function AB.cyclePart()
+        local cur = Env.sneeky_aimbot_part or "Head"
+        local idx = 1
+        for i, p in ipairs(PART_CYCLE) do
+            if p == cur then idx = (i % #PART_CYCLE) + 1; break end
+        end
+        Env.sneeky_aimbot_part = PART_CYCLE[idx]
+        AB.updateFloatingLabel()
+        if AB.onTargetChanged then pcall(AB.onTargetChanged) end
+        return Env.sneeky_aimbot_part
+    end
+
+    function AB.cycleMode()
+        local cur = Env.sneeky_aimbot_mode or "Always"
+        local idx = 1
+        for i, m in ipairs(MODE_CYCLE) do
+            if m == cur then idx = (i % #MODE_CYCLE) + 1; break end
+        end
+        Env.sneeky_aimbot_mode = MODE_CYCLE[idx]
+        if AB.onTargetChanged then pcall(AB.onTargetChanged) end
+        return Env.sneeky_aimbot_mode
+    end
+
+    function AB.toggleLockMode()
+        Env.sneeky_aimbot_lock_mode = (Env.sneeky_aimbot_lock_mode == "Locked") and "Dynamic" or "Locked"
+        if Env.sneeky_aimbot_lock_mode == "Dynamic" then
+            AB.manualPlr = nil
+            AB.manualNpc = nil
+        end
+        AB.updateFloatingLabel()
+        if AB.onTargetChanged then pcall(AB.onTargetChanged) end
+        return Env.sneeky_aimbot_lock_mode
+    end
+
+    function AB.destroyFloatingSwitcher()
+        if AB.floatGui then
+            pcall(function() AB.floatGui:Destroy() end)
+            AB.floatGui = nil
+            AB.floatTitle = nil
+        end
+    end
+
+    function AB.setFloatingSwitcher(on)
+        Env.sneeky_aimbot_floating_switch = (on == true)
+        AB.destroyFloatingSwitcher()
+        if not (on and Config.Active) then return end
+
+        local fg = UILib.new("ScreenGui", {
+            ResetOnSpawn = false,
+            DisplayOrder = Core.getDisplayOrder(6, 56),
+            IgnoreGuiInset = true,
+        })
+        Core.protectGui(fg)
+        AB.floatGui = fg
+
+        local pill = UILib.new("Frame", {
+            Size = UDim2.fromOffset(224, 34),
+            Position = UDim2.new(0.5, -112, 0, 14),
+            BackgroundColor3 = Theme.BgGlass,
+            BackgroundTransparency = 0.08,
+            BorderSizePixel = 0,
+            Active = true,
+        }, fg)
+        UILib.corner(pill, UDim.new(1, 0))
+        UILib.stroke(pill, Theme.CyberCyan, 1.5, 0.20)
+
+        local title = UILib.new("TextLabel", {
+            Size = UDim2.new(1, -92, 1, 0),
+            Position = UDim2.fromOffset(12, 0),
+            BackgroundTransparency = 1,
+            Text = "🎯 Auto (" .. tostring(Env.sneeky_aimbot_part or "Head") .. ")",
+            TextColor3 = Theme.Text,
+            Font = Enum.Font.GothamBold,
+            TextSize = 10,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+        }, pill)
+        AB.floatTitle = title
+
+        local swBtn = UILib.new("TextButton", {
+            Size = UDim2.fromOffset(48, 24),
+            Position = UDim2.new(1, -78, 0.5, -12),
+            BackgroundColor3 = Theme.TabPill,
+            Text = "⇄ Next",
+            TextColor3 = Theme.Text,
+            Font = Enum.Font.GothamBold,
+            TextSize = 9,
+        }, pill)
+        UILib.corner(swBtn, UDim.new(1, 0))
+        UILib.attachPressSpring(swBtn)
+        swBtn.MouseButton1Click:Connect(function() AB.cycleTarget() end)
+
+        local clrBtn = UILib.new("TextButton", {
+            Size = UDim2.fromOffset(22, 24),
+            Position = UDim2.new(1, -26, 0.5, -12),
+            BackgroundColor3 = Color3.fromRGB(54, 30, 68),
+            Text = "✖",
+            TextColor3 = Theme.Text,
+            Font = Enum.Font.GothamBold,
+            TextSize = 9,
+        }, pill)
+        UILib.corner(clrBtn, UDim.new(1, 0))
+        UILib.attachPressSpring(clrBtn)
+        clrBtn.MouseButton1Click:Connect(function()
+            Core.playMeowSFX()
+            AB.clearTarget()
+        end)
+
+        Core.makeWindowDraggable(pill, {pill}, Core.trackCombat)
+        AB.updateFloatingLabel()
+    end
+
+    function AB.start()
+        AB.stop()
+        local myGen = Runtime.Gen
+
+        AB.conns[#AB.conns + 1] = Core.trackCombat(UIS.InputBegan:Connect(function(input, gp)
+            if not Config.Active or myGen ~= Runtime.Gen then return end
+            if input.UserInputType == Enum.UserInputType.MouseButton2 then
+                AB.rmbDown = true
+            elseif input.UserInputType == Enum.UserInputType.MouseButton1 then
+                if not gp and not LiveHookRefs.overHub then
+                    AB.lmbDown = true
+                end
+            elseif input.KeyCode == Enum.KeyCode.T and not gp and UIS:GetFocusedTextBox() == nil then
+                if Env.sneeky_aimbot or Env.sneeky_silent_aim then
+                    AB.cycleTarget()
+                end
+            end
+        end))
+
+        AB.conns[#AB.conns + 1] = Core.trackCombat(UIS.InputEnded:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton2 then
+                AB.rmbDown = false
+            elseif input.UserInputType == Enum.UserInputType.MouseButton1 then
+                AB.lmbDown = false
+            end
+        end))
+
+        AB.bound = true
+        pcall(RunService.UnbindFromRenderStep, RunService, RENDER_STEP_NAME)
+        RunService:BindToRenderStep(RENDER_STEP_NAME, Enum.RenderPriority.Camera.Value + 1, function(dt)
+            if not (Config.Active and Env.sneeky_aimbot) or myGen ~= Runtime.Gen then
+                AB.active = false
+                return
+            end
+            if AB.sliderDragging or LiveHookRefs.overHub or LiveHookRefs.textBoxFocused or LiveHookRefs.purchaseOpen then
+                AB.active = false
+                return
+            end
+            if GuiService and GuiService.MenuIsOpen then
+                AB.active = false
+                return
+            end
+
+            local mode = Env.sneeky_aimbot_mode or "Always"
+            if mode == "Hold RMB" and not AB.rmbDown then
+                AB.active = false
+                return
+            elseif mode == "While Firing" and not AB.lmbDown then
+                AB.active = false
+                return
+            end
+
+            local stick = tonumber(Env.sneeky_aimbot_stickiness)
+            if stick == nil or stick ~= stick then stick = 65 end
+            if stick <= 0 then
+                AB.active = false
+                return
+            end
+
+            local cam = workspace.CurrentCamera
+            if not cam then return end
+            local camCF = cam.CFrame
+            local camPos = camCF.Position
+            local inVeh = (getLocalVehicleAndSeat() ~= nil)
+            local partPref = Env.sneeky_aimbot_part or "Head"
+            local tPart, _, tChar, tPlr, _, tVeh = getTarget(camPos, inVeh, true, partPref)
+
+            if not (tPart and tPart.Parent) then
+                AB.active = false
+                AB.currentPlr = nil
+                AB.currentNpc = nil
+                AB.currentPart = nil
+                if AB.currentName ~= "Auto" and not (AB.manualPlr or AB.manualNpc) then
+                    AB.currentName = "Auto"
+                    AB.updateFloatingLabel()
+                end
+                return
+            end
+
+            local isNpcTgt = (tPlr == nil and tVeh == nil and tChar ~= nil)
+            local newName = (tPlr and ((tPlr.DisplayName ~= "" and tPlr.DisplayName) or tPlr.Name))
+                or (tVeh and tVeh.Name) or (tChar and tChar.Name) or "Target"
+            if AB.currentPlr ~= tPlr or AB.currentNpc ~= (isNpcTgt and tChar or nil) or AB.currentName ~= newName then
+                AB.currentPlr = tPlr
+                AB.currentNpc = isNpcTgt and tChar or nil
+                AB.currentVeh = tVeh
+                AB.currentName = newName
+                AB.updateFloatingLabel()
+                if AB.onTargetChanged then pcall(AB.onTargetChanged) end
+            end
+            AB.currentPart = tPart
+            AB.active = true
+
+            local entry = (tPlr and PlayerCache[tPlr]) or (tVeh and VehicleTargetCache[tVeh]) or (isNpcTgt and Runtime.BloxFruits.npcCache[tChar]) or nil
+            local vel = getPartVelocity(tPart, entry)
+            local leadScale = (Core.isBloxFruits() and Env.sneeky_bf_skill_predict == false) and 0 or 1
+            local pingSec = M.clamp((Telemetry and Telemetry.livePing or 0) * 0.0004, 0, 0.06)
+            local aimPoint = tPart.Position + vel * (M.clamp((dt or 0.016) * 1.1 + pingSec, 0, 0.085) * leadScale)
+            local toTarget = aimPoint - camPos
+            if toTarget.Magnitude < 0.05 then return end
+
+            local desiredCF = CFrame.lookAt(camPos, aimPoint)
+            local alpha = stickinessToAlpha(stick, dt)
+            if alpha >= 0.995 then
+                cam.CFrame = desiredCF
+            elseif alpha > 0 then
+                cam.CFrame = camCF:Lerp(desiredCF, alpha)
+            end
+        end)
+
+        if Env.sneeky_aimbot_floating_switch then
+            AB.setFloatingSwitcher(true)
+        end
+    end
+
+    function AB.stop()
+        AB.active = false
+        AB.rmbDown = false
+        AB.lmbDown = false
+        AB.sliderDragging = false
+        if AB.bound then
+            pcall(RunService.UnbindFromRenderStep, RunService, RENDER_STEP_NAME)
+            AB.bound = false
+        end
+        for i = #AB.conns, 1, -1 do
+            pcall(function() AB.conns[i]:Disconnect() end)
+            AB.conns[i] = nil
+        end
+        AB.destroyFloatingSwitcher()
+    end
+end
+
 local function startCombatAndVisualSystems()
     initPlayerCache()
     startHomingAndVelocityLoops()
+    Runtime.Aimbot.start()
     GunMods.initWatchers()
     if GunMods.hasAnyMod() then
         task.defer(GunMods.applyAll)
@@ -11748,7 +12658,7 @@ end
 
 local function stopCombatAndVisualSystems()
     playerCacheLoopStarted = false
-    pcall(AimLockModule.stop)
+    if Runtime.Aimbot and Runtime.Aimbot.stop then pcall(Runtime.Aimbot.stop) end
     GunMods.clearWatchers()
     clearActiveHomingCasts()
     for _, c in ipairs(Runtime.combatConns) do
@@ -11769,7 +12679,6 @@ local function resetAllFeaturesToNormal()
     Perf.frameBudgetSec = 0.0016
     Perf.activeWorkers = 2
     Perf.aiSchedulerMode = "Standard"
-    pcall(AimLockModule.stop)
     pcall(FarmModule.stop)
     pcall(restoreRocketUpvalueProxies)
     pcall(GunMods.restoreAll)
@@ -11817,14 +12726,13 @@ local function resetAllFeaturesToNormal()
 end
 
 ----------------------------------------------------------------
--- Yui Hub UI (Main, Farm, Esp, Vehicles, Visual, Performance, Misc, Settings)
+-- Yui Hub UI (Main, Esp, Visual, Performance, Misc, Settings)
 ----------------------------------------------------------------
 local function buildPlainHubUI(onRefresh, onKill)
     Runtime.UI = {}
     Runtime.Pages = {}
     Runtime.TabButtons = {}
     Runtime.RGBLightningItems = {}
-    Runtime.SliderDragging = false
 
     local UI = Runtime.UI
     local Pages = Runtime.Pages
@@ -11835,8 +12743,6 @@ local function buildPlainHubUI(onRefresh, onKill)
     local ActiveTabPill, TabBtnHolder = UILib.createMainChrome(UI, myGen, 508, 344, 34, #TabNames)
     local switchTab = UILib.createTabPages(UI, Pages, TabButtons, TabNames, TabBtnHolder, ActiveTabPill)
     switchTab("Main")
-
-    AimLockModule.start(UI.ToggleGui)
 
     local syncHooks = {}
     local function notifySync(key)
@@ -12210,8 +13116,8 @@ local function buildPlainHubUI(onRefresh, onKill)
         return card, box
     end
 
-    -- Mobile + PC Responsive Slider Card (Touch Drag + Mouse Drag + Mouse Wheel Scroll + Numeric Box)
-    local function addSliderCard(parent, order, title, subtitle, minVal, maxVal, syncKey, getVal, setVal, pageTag, phaseOffset)
+    -- Mobile Touch + PC Drag + PC Mouse-Wheel Scroll Slider (0 - 100)
+    local function addSliderCard(parent, order, title, subtitle, minVal, maxVal, getVal, setVal, pageTag, phaseOffset)
         local card = UILib.new("Frame", {
             Size = UDim2.new(1, -6, 0, 62),
             BackgroundColor3 = Theme.Card,
@@ -12225,7 +13131,7 @@ local function buildPlainHubUI(onRefresh, onKill)
         rgbItem.isActive = true
 
         UILib.new("TextLabel", {
-            Size = UDim2.new(1, -82, 0, 16),
+            Size = UDim2.new(1, -134, 0, 15),
             Position = UDim2.fromOffset(9, 4),
             BackgroundTransparency = 1,
             Text = title,
@@ -12236,9 +13142,21 @@ local function buildPlainHubUI(onRefresh, onKill)
             ZIndex = 5,
         }, card)
 
+        local valLbl = UILib.new("TextLabel", {
+            Size = UDim2.fromOffset(118, 15),
+            Position = UDim2.new(1, -126, 0, 4),
+            BackgroundTransparency = 1,
+            Text = "65% · STICKY",
+            TextColor3 = Theme.CyberCyan,
+            Font = Enum.Font.GothamBold,
+            TextSize = 9,
+            TextXAlignment = Enum.TextXAlignment.Right,
+            ZIndex = 5,
+        }, card)
+
         UILib.new("TextLabel", {
-            Size = UDim2.new(1, -82, 0, 13),
-            Position = UDim2.fromOffset(9, 20),
+            Size = UDim2.new(1, -18, 0, 12),
+            Position = UDim2.fromOffset(9, 19),
             BackgroundTransparency = 1,
             Text = subtitle,
             TextColor3 = Theme.Muted,
@@ -12249,174 +13167,165 @@ local function buildPlainHubUI(onRefresh, onKill)
             ZIndex = 5,
         }, card)
 
-        local valBox = UILib.new("TextBox", {
-            Size = UDim2.fromOffset(60, 22),
-            Position = UDim2.new(1, -68, 0, 6),
-            BackgroundColor3 = Color3.fromRGB(16, 12, 26),
-            Text = tostring(M.floor((tonumber(getVal()) or 0) + 0.5)),
-            TextColor3 = Theme.CyberCyan,
+        local minusBtn = UILib.new("TextButton", {
+            Size = UDim2.fromOffset(22, 20),
+            Position = UDim2.new(0, 9, 0, 36),
+            BackgroundColor3 = Color3.fromRGB(34, 22, 50),
+            Text = "-",
+            TextColor3 = Theme.Text,
             Font = Enum.Font.GothamBold,
-            TextSize = 10,
-            ClearTextOnFocus = false,
+            TextSize = 12,
             ZIndex = 6,
         }, card)
-        UILib.corner(valBox, UDim.new(0, 6))
-        UILib.stroke(valBox, Theme.CyberCyan, 1, 0.45)
+        UILib.corner(minusBtn, UDim.new(0, 5))
+        UILib.stroke(minusBtn, Theme.Stroke, 1, 0.4)
+        UILib.attachPressSpring(minusBtn)
 
-        local hitArea = UILib.new("Frame", {
-            Size = UDim2.new(1, -18, 0, 24),
-            Position = UDim2.fromOffset(9, 35),
+        local plusBtn = UILib.new("TextButton", {
+            Size = UDim2.fromOffset(22, 20),
+            Position = UDim2.new(1, -31, 0, 36),
+            BackgroundColor3 = Color3.fromRGB(34, 22, 50),
+            Text = "+",
+            TextColor3 = Theme.Text,
+            Font = Enum.Font.GothamBold,
+            TextSize = 11,
+            ZIndex = 6,
+        }, card)
+        UILib.corner(plusBtn, UDim.new(0, 5))
+        UILib.stroke(plusBtn, Theme.Stroke, 1, 0.4)
+        UILib.attachPressSpring(plusBtn)
+
+        local hitZone = UILib.new("Frame", {
+            Size = UDim2.new(1, -74, 0, 22),
+            Position = UDim2.new(0, 37, 0, 35),
             BackgroundTransparency = 1,
             Active = true,
             ZIndex = 6,
         }, card)
 
-        local trackBg = UILib.new("Frame", {
-            Size = UDim2.new(1, 0, 0, 7),
-            AnchorPoint = Vector2.new(0, 0.5),
-            Position = UDim2.fromScale(0, 0.5),
-            BackgroundColor3 = Theme.SwitchOff,
+        local track = UILib.new("Frame", {
+            Size = UDim2.new(1, 0, 0, 8),
+            Position = UDim2.new(0, 0, 0.5, -4),
+            BackgroundColor3 = Color3.fromRGB(34, 24, 52),
             BorderSizePixel = 0,
             ZIndex = 6,
-        }, hitArea)
-        UILib.corner(trackBg, UDim.new(1, 0))
-        UILib.stroke(trackBg, Theme.Stroke, 1, 0.45)
+        }, hitZone)
+        UILib.corner(track, UDim.new(1, 0))
+        UILib.stroke(track, Theme.Stroke, 1, 0.45)
 
         local fill = UILib.new("Frame", {
-            Size = UDim2.fromScale(0, 1),
-            BackgroundColor3 = Theme.SakuraPink,
+            Size = UDim2.new(0.65, 0, 1, 0),
+            BackgroundColor3 = Theme.CyberCyan,
             BorderSizePixel = 0,
             ZIndex = 7,
-        }, trackBg)
+        }, track)
         UILib.corner(fill, UDim.new(1, 0))
         UILib.gradient(fill, Theme.SakuraPink, Theme.CyberCyan, 0)
 
         local knob = UILib.new("Frame", {
-            Size = UDim2.fromOffset(16, 16),
+            Size = UDim2.fromOffset(18, 18),
             AnchorPoint = Vector2.new(0.5, 0.5),
-            Position = UDim2.fromScale(0, 0.5),
+            Position = UDim2.new(0.65, 0, 0.5, 0),
             BackgroundColor3 = Theme.Text,
             BorderSizePixel = 0,
             ZIndex = 8,
-        }, trackBg)
+        }, track)
         UILib.corner(knob, UDim.new(1, 0))
-        UILib.stroke(knob, Theme.CyberCyan, 1.5, 0.1)
+        UILib.stroke(knob, Theme.CyberCyan, 1.8, 0.05)
 
-        local function refreshVisual()
-            local v = M.clamp(M.floor((tonumber(getVal()) or minVal) + 0.5), minVal, maxVal)
-            local pct = (maxVal > minVal) and ((v - minVal) / (maxVal - minVal)) or 0
-            fill.Size = UDim2.fromScale(pct, 1)
-            knob.Position = UDim2.fromScale(pct, 0.5)
-            if UIS:GetFocusedTextBox() ~= valBox then
-                valBox.Text = tostring(v)
-            end
+        local function stickTag(v)
+            if v <= 0 then return "OFF"
+            elseif v < 30 then return "SOFT"
+            elseif v < 60 then return "MEDIUM"
+            elseif v < 90 then return "STICKY"
+            elseif v < 100 then return "VERY STICKY"
+            else return "HARD LOCK" end
         end
 
-        local function applyValue(newV)
-            local clamped = M.clamp(M.floor(newV + 0.5), minVal, maxVal)
+        local function applySliderVal(v)
+            local clamped = M.clamp(M.floor((tonumber(v) or 0) + 0.5), minVal, maxVal)
             setVal(clamped)
-            if syncKey then
-                notifySync(syncKey)
-            else
-                refreshVisual()
-            end
+            local frac = (clamped - minVal) / M.max(1, maxVal - minVal)
+            fill.Size = UDim2.new(frac, 0, 1, 0)
+            knob.Position = UDim2.new(frac, 0, 0.5, 0)
+            valLbl.Text = M.fmtStr("%d%% · %s", clamped, stickTag(clamped))
+            valLbl.TextColor3 = (clamped == 0) and Theme.Muted or ((clamped >= 90) and Theme.SakuraPink or Theme.CyberCyan)
         end
 
-        local function updateFromScreenX(screenX)
-            local absPos = trackBg.AbsolutePosition.X
-            local absSize = trackBg.AbsoluteSize.X
-            if absSize <= 1 then return end
-            local pct = M.clamp((screenX - absPos) / absSize, 0, 1)
-            applyValue(minVal + pct * (maxVal - minVal))
+        local function setFromScreenX(screenX)
+            local absPos = track.AbsolutePosition.X
+            local absW = M.max(1, track.AbsoluteSize.X)
+            local frac = M.clamp((screenX - absPos) / absW, 0, 1)
+            applySliderVal(minVal + frac * (maxVal - minVal))
         end
 
-        refreshVisual()
-        if syncKey then
-            registerSync(syncKey, refreshVisual)
-        end
+        applySliderVal(getVal())
 
-        local sliding = false
-        local slideInput = nil
-        local hoveredTrack = false
-
-        hitArea.MouseEnter:Connect(function()
-            hoveredTrack = true
+        local dragging = false
+        local dragInput = nil
+        local function endDrag()
+            if not dragging then return end
+            dragging = false
+            dragInput = nil
+            Runtime.Aimbot.sliderDragging = false
             if parent and parent:IsA("ScrollingFrame") then
-                parent.ScrollingEnabled = false
-            end
-        end)
-        hitArea.MouseLeave:Connect(function()
-            hoveredTrack = false
-            if not sliding and parent and parent:IsA("ScrollingFrame") then
                 parent.ScrollingEnabled = true
             end
-        end)
+        end
 
-        hitArea.InputBegan:Connect(function(input)
+        hitZone.InputBegan:Connect(function(input)
             if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-                sliding = true
-                slideInput = input
-                Runtime.SliderDragging = true
+                dragging = true
+                dragInput = input
+                Runtime.Aimbot.sliderDragging = true
                 if parent and parent:IsA("ScrollingFrame") then
                     parent.ScrollingEnabled = false
                 end
-                updateFromScreenX(input.Position.X)
+                setFromScreenX(input.Position.X)
             end
         end)
 
-        hitArea.InputChanged:Connect(function(input)
+        card.InputChanged:Connect(function(input)
             if input.UserInputType == Enum.UserInputType.MouseWheel then
-                local step = (UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift)) and 5 or 2
-                local cur = tonumber(getVal()) or minVal
-                local dir = (input.Position.Z > 0) and 1 or -1
-                applyValue(cur + dir * step)
+                local delta = (input.Position.Z > 0) and 2 or -2
+                applySliderVal((tonumber(getVal()) or 65) + delta)
             end
         end)
 
         Core.track(UIS.InputChanged:Connect(function(input)
-            if not sliding or not hitArea.Parent then return end
-            if input == slideInput or input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-                updateFromScreenX(input.Position.X)
+            if not dragging or not card.Parent then return end
+            if input == dragInput or input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+                setFromScreenX(input.Position.X)
             end
         end))
 
         Core.track(UIS.InputEnded:Connect(function(input)
-            if sliding and (input == slideInput or input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
-                sliding = false
-                slideInput = nil
-                Runtime.SliderDragging = false
-                if not hoveredTrack and parent and parent:IsA("ScrollingFrame") then
-                    parent.ScrollingEnabled = true
-                end
+            if dragging and (input == dragInput or input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+                endDrag()
             end
         end))
 
-        valBox.FocusLost:Connect(function()
-            local parsed = tonumber(valBox.Text:match("^%s*(%-?%d+%.?%d*)%s*$"))
-            if parsed then
-                Core.playMeowSFX()
-                applyValue(parsed)
-            else
-                refreshVisual()
-            end
+        minusBtn.MouseButton1Click:Connect(function()
+            Core.playMeowSFX()
+            applySliderVal((tonumber(getVal()) or 65) - 5)
+        end)
+        plusBtn.MouseButton1Click:Connect(function()
+            Core.playMeowSFX()
+            applySliderVal((tonumber(getVal()) or 65) + 5)
         end)
 
-        return card, refreshVisual
+        return card, applySliderVal
     end
 
-    -- Main Tab (Silent Aim, Gun/Weapon Aim Lock + Stickiness 0-100 + Easy Target Switcher, FOV, Wallcheck, Wallbang)
+    -- Main Tab (Blox Fruits Native + Universal Silent Aim, Weapon/Skill Aimbot, 0-100 Stickiness, Easy Target Switcher, FOV, Wallcheck, Wallbang)
+    local isBFMain = Core.isBloxFruits()
     local _, _, hookSubLbl = addStatusCard(
         Pages["Main"],
         1,
-        "🎯 Universal Combat & Wallbang Suite",
+        isBFMain and "🏴‍☠️ Blox Fruits Native Combat, Silent Aim & Aimbot" or "🎯 Universal Combat, Silent Aim & Aimbot Suite",
         Runtime.HookStatus,
         Theme.CyberCyan
     )
-    Runtime.OnHookStatus = function(msg)
-        if hookSubLbl and hookSubLbl.Parent then
-            hookSubLbl.Text = msg
-        end
-    end
     task.spawn(function()
         task.wait(0.35)
         if hookSubLbl and hookSubLbl.Parent then
@@ -12427,156 +13336,167 @@ local function buildPlainHubUI(onRefresh, onKill)
     addToggleCard(
         Pages["Main"],
         2,
-        "🎯 Silent Aim (Always Headshot · Smart Vehicle)",
-        "Always Headshot • Hits armored vehicles first unless window penetrable / Wallbang",
+        isBFMain and "🎯 Silent Aim (Skills Z/X/C/V/F · M1 · Guns · Fruits)" or "🎯 Silent Aim (Universal Raycast · Mouse · FastCast)",
+        isBFMain and "Auto-aims Blox Fruits Skills, Fruit/Sword M1, Guns & Mouse.Hit (Press ']' for UI)" or "Works universally on Raycast, Mouse.Hit, Camera Ray & FastCast guns (Press ']' for UI)",
         "sneeky_silent_aim",
         function() return Env.sneeky_silent_aim end,
-        function(v) Env.sneeky_silent_aim = v end,
+        function(v)
+            Env.sneeky_silent_aim = v
+            if v then pcall(enableLegacyRocketMetamethodHook) end
+        end,
         "Main",
-        20
+        25
     )
 
+    -- Universal Gun / Weapon / Fruit / Skill Aimbot directly under Silent Aim
     addToggleCard(
         Pages["Main"],
         3,
-        "🔒 Aim Lock (Gun / Weapon · Camera Lock)",
-        "Smoothly locks camera onto target • Works on Mobile & PC (Press Q or Next to switch)",
-        "sneeky_aim_lock",
-        function() return Env.sneeky_aim_lock end,
-        function(v)
-            Env.sneeky_aim_lock = v
-            AimLockModule.notifyUi()
-        end,
+        isBFMain and "🔫 Weapon / Skill Aimbot (Blox Fruits Camera Lock)" or "🔫 Gun / Weapon Aimbot (Universal Camera Lock)",
+        isBFMain and "Tracks Players, Bosses, NPCs & Sea Beasts for Fruits, Swords & Guns • [T] switches" or "Smooth camera tracking for any gun/weapon on Mobile & PC • Press [T] to switch target",
+        "sneeky_aimbot",
+        function() return Env.sneeky_aimbot end,
+        function(v) Env.sneeky_aimbot = v end,
         "Main",
-        50
+        55
     )
 
     addSliderCard(
         Pages["Main"],
         4,
-        "🧲 Aim Stickiness (0 - 100)",
-        "Slide (Mobile/PC), scroll wheel on bar, or type 0=Free .. 100=Instant Hard Lock",
-        0, 100,
-        "sneeky_aim_stickiness",
-        function() return Env.sneeky_aim_stickiness end,
-        function(v) Env.sneeky_aim_stickiness = v end,
+        "🎚️ Aimbot Stickiness (0 - 100)",
+        "Drag slider on Mobile/PC or scroll mouse wheel here • 0 = Free, 100 = Hard Lock",
+        0,
+        100,
+        function() return tonumber(Env.sneeky_aimbot_stickiness) or 65 end,
+        function(v) Env.sneeky_aimbot_stickiness = v end,
         "Main",
-        80
+        85
     )
 
-    -- Target Switcher & Lock Controls Card right under Aim Stickiness
+    -- Compact Easy Target Switcher, Aim Part, Activation Mode & Lock Mode Control Card
     do
-        local swCard = UILib.new("Frame", {
-            Size = UDim2.new(1, -6, 0, 56),
+        local ab = Runtime.Aimbot
+        local ctrlCard = UILib.new("Frame", {
+            Size = UDim2.new(1, -6, 0, 62),
             BackgroundColor3 = Theme.Card,
             BorderSizePixel = 0,
             LayoutOrder = 5,
             ZIndex = 4,
         }, Pages["Main"])
-        UILib.corner(swCard, UDim.new(0, 7))
-        local swRgb = UILib.attachRGBLightning(swCard, 1.35, 0.48, 0.06, 110, "Main")
-        swRgb.isActive = (Env.sneeky_aim_lock == true)
+        UILib.corner(ctrlCard, UDim.new(0, 7))
+        UILib.attachRGBLightning(ctrlCard, 1.35, 0.45, 0.08, 115, "Main").isActive = true
 
-        local targetStatusLbl = UILib.new("TextLabel", {
-            Size = UDim2.new(1, -18, 0, 16),
+        local tgtInfoLbl = UILib.new("TextLabel", {
+            Size = UDim2.new(1, -18, 0, 15),
             Position = UDim2.fromOffset(9, 4),
             BackgroundTransparency = 1,
-            Text = "🔄 Target: Auto (Nearest in FOV)",
+            Text = "🎯 Target: Auto  |  Aim Part: Head  |  Mode: Always",
             TextColor3 = Theme.CyberCyan,
             Font = Enum.Font.GothamBold,
             TextSize = 9,
             TextXAlignment = Enum.TextXAlignment.Left,
             TextTruncate = Enum.TextTruncate.AtEnd,
             ZIndex = 5,
-        }, swCard)
+        }, ctrlCard)
 
-        local btnBar = UILib.new("Frame", {
-            Size = UDim2.new(1, -16, 0, 24),
-            Position = UDim2.fromOffset(8, 25),
+        local btnRow = UILib.new("Frame", {
+            Size = UDim2.new(1, -16, 0, 26),
+            Position = UDim2.fromOffset(8, 28),
             BackgroundTransparency = 1,
             ZIndex = 5,
-        }, swCard)
+        }, ctrlCard)
         UILib.new("UIListLayout", {
             FillDirection = Enum.FillDirection.Horizontal,
-            Padding = UDim.new(0, 4),
-        }, btnBar)
+            Padding = UDim.new(0, 5),
+            SortOrder = Enum.SortOrder.LayoutOrder,
+        }, btnRow)
 
-        local function makeSwBtn(wScale, bg, textCol, label)
+        local function makeQuickBtn(ord, wScale, bgCol, txt, onClick)
             local b = UILib.new("TextButton", {
                 Size = UDim2.new(wScale, -4, 1, 0),
-                BackgroundColor3 = bg,
-                Text = label,
-                TextColor3 = textCol,
+                BackgroundColor3 = bgCol,
+                Text = txt,
+                TextColor3 = Theme.Text,
                 Font = Enum.Font.GothamBold,
                 TextSize = 8,
+                LayoutOrder = ord,
                 ZIndex = 6,
-            }, btnBar)
-            UILib.corner(b, UDim.new(0, 5))
+            }, btnRow)
+            UILib.corner(b, UDim.new(0, 6))
+            UILib.stroke(b, Theme.Stroke, 1, 0.35)
             UILib.attachPressSpring(b)
+            b.MouseButton1Click:Connect(onClick)
             return b
         end
 
-        local prevBtn = makeSwBtn(0.16, Color3.fromRGB(44, 28, 66), Theme.Text, "◀ Prev")
-        local nextBtn = makeSwBtn(0.24, Theme.TabPill, Theme.Text, "Next ▶ (Q)")
-        local autoBtn = makeSwBtn(0.16, Color3.fromRGB(32, 48, 64), Theme.CyberCyan, "Auto")
-        local partBtn = makeSwBtn(0.22, Color3.fromRGB(38, 28, 56), Theme.SakuraSoft, "Part: " .. tostring(Env.sneeky_aim_lock_part))
-        local hudBtn  = makeSwBtn(0.22, Color3.fromRGB(28, 52, 48), Theme.Green, Env.sneeky_aim_lock_hud and "HUD: ON" or "HUD: OFF")
-
-        local function refreshTargetCard()
-            local St = AimLockModule.State
-            swRgb.isActive = (Env.sneeky_aim_lock == true)
-            local prefix = St.pinnedKind and "📌 Pinned: " or "🔄 Auto: "
-            local newTxt = prefix .. tostring(St.currentLabel or "Nearest in FOV")
-            if targetStatusLbl.Text ~= newTxt then
-                targetStatusLbl.Text = newTxt
+        local swBtn, partBtn, modeBtn, lockBtn
+        local function refreshAimbotControls()
+            if not (ctrlCard and ctrlCard.Parent) then return end
+            local tName = (ab.manualPlr or ab.manualNpc) and ("🔒 " .. tostring(ab.currentName or "Locked")) or tostring(ab.currentName or "Auto")
+            local pName = tostring(Env.sneeky_aimbot_part or "Head")
+            local mName = tostring(Env.sneeky_aimbot_mode or "Always")
+            local lName = tostring(Env.sneeky_aimbot_lock_mode or "Dynamic")
+            tgtInfoLbl.Text = M.fmtStr("🎯 Target: %s  |  Part: %s  |  %s (%s)", tName, pName, mName, lName)
+            if partBtn then partBtn.Text = "Part: " .. (pName == "HumanoidRootPart" and "Root" or pName) end
+            if modeBtn then modeBtn.Text = "Act: " .. mName end
+            if lockBtn then
+                lockBtn.Text = (lName == "Locked") and "🔒 Locked" or "⚡ Auto"
+                lockBtn.BackgroundColor3 = (lName == "Locked") and Theme.SwitchOn or Color3.fromRGB(38, 26, 56)
             end
-            targetStatusLbl.TextColor3 = St.pinnedKind and Theme.SakuraSoft or (St.currentPart and Theme.Green or Theme.CyberCyan)
-            partBtn.Text = "Part: " .. tostring(Env.sneeky_aim_lock_part)
-            hudBtn.Text = Env.sneeky_aim_lock_hud and "HUD: ON" or "HUD: OFF"
-            hudBtn.TextColor3 = Env.sneeky_aim_lock_hud and Theme.Green or Theme.Muted
         end
 
-        AimLockModule.State.onStatusSync = refreshTargetCard
-        registerSync("sneeky_aim_lock", refreshTargetCard)
-        refreshTargetCard()
+        swBtn = makeQuickBtn(1, 0.27, Theme.TabPill, "⇄ Switch [T]", function()
+            ab.cycleTarget()
+            refreshAimbotControls()
+        end)
+        partBtn = makeQuickBtn(2, 0.25, Color3.fromRGB(38, 26, 56), "Part: Head", function()
+            Core.playMeowSFX()
+            ab.cyclePart()
+            refreshAimbotControls()
+        end)
+        modeBtn = makeQuickBtn(3, 0.26, Color3.fromRGB(38, 26, 56), "Act: Always", function()
+            Core.playMeowSFX()
+            ab.cycleMode()
+            refreshAimbotControls()
+        end)
+        lockBtn = makeQuickBtn(4, 0.22, Color3.fromRGB(38, 26, 56), "⚡ Auto", function()
+            Core.playMeowSFX()
+            ab.toggleLockMode()
+            refreshAimbotControls()
+        end)
 
-        prevBtn.MouseButton1Click:Connect(function()
-            if not Env.sneeky_aim_lock then
-                Env.sneeky_aim_lock = true
-                notifySync("sneeky_aim_lock")
-            end
-            AimLockModule.cycleTarget(-1)
-            refreshTargetCard()
-        end)
-        nextBtn.MouseButton1Click:Connect(function()
-            if not Env.sneeky_aim_lock then
-                Env.sneeky_aim_lock = true
-                notifySync("sneeky_aim_lock")
-            end
-            AimLockModule.cycleTarget(1)
-            refreshTargetCard()
-        end)
-        autoBtn.MouseButton1Click:Connect(function()
-            Core.playMeowSFX()
-            AimLockModule.clearPin()
-            refreshTargetCard()
-        end)
-        partBtn.MouseButton1Click:Connect(function()
-            Core.playMeowSFX()
-            Env.sneeky_aim_lock_part = (Env.sneeky_aim_lock_part == "Head") and "Torso" or "Head"
-            refreshTargetCard()
-        end)
-        hudBtn.MouseButton1Click:Connect(function()
-            Core.playMeowSFX()
-            Env.sneeky_aim_lock_hud = not Env.sneeky_aim_lock_hud
-            AimLockModule.notifyUi()
-            refreshTargetCard()
-        end)
+        ab.onTargetChanged = refreshAimbotControls
+        refreshAimbotControls()
     end
 
     addToggleCard(
         Pages["Main"],
         6,
+        "📱 Floating Target Switch Button (Mobile / PC)",
+        "On-screen draggable pill to swap or unlock targets in 1 tap mid-fight",
+        "sneeky_aimbot_floating_switch",
+        function() return Env.sneeky_aimbot_floating_switch end,
+        function(v) Runtime.Aimbot.setFloatingSwitcher(v) end,
+        "Main",
+        140
+    )
+
+    addToggleCard(
+        Pages["Main"],
+        7,
+        isBFMain and "👥 Marine & Ally Check (Smart Blox Fruits)" or "👥 Team Check (Skip Teammates)",
+        isBFMain and "Skips fellow Marines & Allies (Pirates can still PvP non-ally Pirates!)" or "Enable in team shooters (Arsenal/Counter Blox/etc.) • Keep OFF for FFA / War Tycoon",
+        "sneeky_teamcheck",
+        function() return Env.sneeky_teamcheck end,
+        function(v) Env.sneeky_teamcheck = v end,
+        "Main",
+        165
+    )
+
+    addToggleCard(
+        Pages["Main"],
+        8,
         "⭕ FOV Circle & Tracer (Red / Green)",
         "Green when enemy in FOV (Inf range) • Red when no enemy",
         "sneeky_fov_toggle",
@@ -12588,14 +13508,14 @@ local function buildPlainHubUI(onRefresh, onKill)
             end
         end,
         "Main",
-        140
+        190
     )
 
     addInputCard(
         Pages["Main"],
-        7,
+        9,
         "📏 FOV Radius (0 - inf)",
-        "Default 140 (War Tycoon Sniper Scope) — type 0..inf",
+        "Default 140 — type 0..inf (inf = 360° full-screen targeting)",
         "sneeky_fov_size",
         function() return formatFovValue(Env.sneeky_fov_size) end,
         "140 or inf",
@@ -12611,89 +13531,190 @@ local function buildPlainHubUI(onRefresh, onKill)
             return false
         end,
         "Main",
-        175
-    )
-
-    addToggleCard(
-        Pages["Main"],
-        8,
-        "🧱 Wallcheck (Cover Detection)",
-        "ON: Ignores enemies behind walls (Inf range) • OFF: Through walls",
-        "sneeky_wallcheck",
-        function() return Env.sneeky_wallcheck end,
-        function(v) Env.sneeky_wallcheck = v end,
-        "Main",
-        210
-    )
-
-    addToggleCard(
-        Pages["Main"],
-        9,
-        "💥 Wallbang (100% Headshot Anywhere · Ignores Vehicles)",
-        "100% direct Headshot through walls, tanks, jets, helis, shields & cover",
-        "sneeky_wallbang",
-        function() return Env.sneeky_wallbang end,
-        function(v) Env.sneeky_wallbang = v end,
-        "Main",
-        245
+        215
     )
 
     addToggleCard(
         Pages["Main"],
         10,
-        "🤖 AI Auto-Aim (100% Guided Missiles + All Turrets)",
-        "360° TurnSpeed Boost · Terminal Homing · RocketBulletHit Snap · Direct TurretAim",
-        "sneeky_legacy_mm",
-        function() return Env.sneeky_legacy_mm end,
-        function(v)
-            Env.sneeky_legacy_mm = v
-            if v then
-                pcall(enableLegacyRocketMetamethodHook)
-            else
-                pcall(GunMods.boostGuidedMissileTurnSpeed, nil, false)
-            end
-        end,
+        "🧱 Wallcheck (Cover Detection)",
+        "ON: Ignores enemies behind walls (Inf range) • OFF: Locks through walls",
+        "sneeky_wallcheck",
+        function() return Env.sneeky_wallcheck end,
+        function(v) Env.sneeky_wallcheck = v end,
         "Main",
-        280
+        240
     )
 
     addToggleCard(
         Pages["Main"],
         11,
-        "🚤 Lock Submarines (No Player Inside)",
-        "Silent Aim + Auto-Aim detect & lock enemy Submarines (even submerged)",
-        "sneeky_lock_submarines",
-        function() return Env.sneeky_lock_submarines end,
-        function(v) Env.sneeky_lock_submarines = v end,
+        "💥 Wallbang (100% Headshot Anywhere · Ignores Cover)",
+        "100% direct Headshot through walls, vehicles, shields & cover",
+        "sneeky_wallbang",
+        function() return Env.sneeky_wallbang end,
+        function(v) Env.sneeky_wallbang = v end,
         "Main",
-        315
+        265
     )
 
-    addToggleCard(
-        Pages["Main"],
-        12,
-        "✈️ Lock AC-130 Gunship (No Player Inside)",
-        "Silent Aim + Auto-Aim detect & lock enemy AC-130 Gunships only",
-        "sneeky_lock_ac130",
-        function() return Env.sneeky_lock_ac130 end,
-        function(v) Env.sneeky_lock_ac130 = v end,
-        "Main",
-        350
-    )
+    if isBFMain then
+        -- Blox Fruits Native Main Tab Controls (100% working in Sea 1 / Sea 2 / Sea 3!)
+        do
+            local BF_TARGET_CYCLE = {"Both", "Players", "NPCs"}
+            local filterCard = UILib.new("Frame", {
+                Size = UDim2.new(1, -6, 0, 44),
+                BackgroundColor3 = Theme.Card,
+                BorderSizePixel = 0,
+                LayoutOrder = 12,
+                ZIndex = 4,
+            }, Pages["Main"])
+            UILib.corner(filterCard, UDim.new(0, 7))
+            UILib.attachRGBLightning(filterCard, 1.35, 0.45, 0.08, 290, "Main").isActive = true
 
-    addToggleCard(
-        Pages["Main"],
-        13,
-        "🛸 Lock Drones / UAVs (All Types)",
-        "Silent Aim + Auto-Aim lock enemy Drones, UAVs, Reapers, FPV & Kamikaze drones",
-        "sneeky_lock_drones",
-        function() return Env.sneeky_lock_drones end,
-        function(v) Env.sneeky_lock_drones = v end,
-        "Main",
-        25
-    )
+            UILib.new("TextLabel", {
+                Size = UDim2.new(1, -116, 0, 16),
+                Position = UDim2.fromOffset(9, 5),
+                BackgroundTransparency = 1,
+                Text = "⚔️ Target Filter (Players / NPCs / Both)",
+                TextColor3 = Theme.Text,
+                Font = Enum.Font.GothamBold,
+                TextSize = 10,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                ZIndex = 5,
+            }, filterCard)
 
-    -- Farm Tab
+            UILib.new("TextLabel", {
+                Size = UDim2.new(1, -116, 0, 16),
+                Position = UDim2.fromOffset(9, 23),
+                BackgroundTransparency = 1,
+                Text = "Switch between PvP Players, Grinding/Boss NPCs, or Both",
+                TextColor3 = Theme.Muted,
+                Font = Enum.Font.GothamMedium,
+                TextSize = 8,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                ZIndex = 5,
+            }, filterCard)
+
+            local fBtn = UILib.new("TextButton", {
+                Size = UDim2.fromOffset(96, 24),
+                Position = UDim2.new(1, -104, 0.5, -12),
+                BackgroundColor3 = Theme.TabPill,
+                Text = tostring(Env.sneeky_bf_target_type or "Both"),
+                TextColor3 = Theme.Text,
+                Font = Enum.Font.GothamBold,
+                TextSize = 9,
+                ZIndex = 6,
+            }, filterCard)
+            UILib.corner(fBtn, UDim.new(1, 0))
+            UILib.attachPressSpring(fBtn)
+            fBtn.MouseButton1Click:Connect(function()
+                Core.playMeowSFX()
+                local cur = tostring(Env.sneeky_bf_target_type or "Both")
+                local nxt = 1
+                for i, v in ipairs(BF_TARGET_CYCLE) do
+                    if v == cur then nxt = (i % #BF_TARGET_CYCLE) + 1; break end
+                end
+                Env.sneeky_bf_target_type = BF_TARGET_CYCLE[nxt]
+                fBtn.Text = Env.sneeky_bf_target_type
+                Runtime.Aimbot.clearTarget()
+            end)
+        end
+
+        addToggleCard(
+            Pages["Main"],
+            13,
+            "🤖 AI Skill Prediction (Z/X/C/V/F + Air/Dash Lead)",
+            "Leads moving PvP players, Flash Step, Air Jump, Bosses & Sea Beasts",
+            "sneeky_bf_skill_predict",
+            function() return Env.sneeky_bf_skill_predict ~= false end,
+            function(v) Env.sneeky_bf_skill_predict = v end,
+            "Main",
+            315
+        )
+
+        addToggleCard(
+            Pages["Main"],
+            14,
+            "👑 Priority Lock Bosses & Sea Beasts",
+            "Prioritizes Raid Bosses, Sea Beasts, Terror Sharks & Leviathan in FOV",
+            "sneeky_bf_lock_bosses",
+            function() return Env.sneeky_bf_lock_bosses ~= false end,
+            function(v) Env.sneeky_bf_lock_bosses = v end,
+            "Main",
+            340
+        )
+
+        addToggleCard(
+            Pages["Main"],
+            15,
+            "🛡️ Skip Safe Zone & PvP-Disabled Players",
+            "Ignores unkillable players in Safe Zones or with PvP OFF",
+            "sneeky_bf_safezone_skip",
+            function() return Env.sneeky_bf_safezone_skip ~= false end,
+            function(v) Env.sneeky_bf_safezone_skip = v end,
+            "Main",
+            25
+        )
+    else
+        addToggleCard(
+            Pages["Main"],
+            12,
+            "🤖 AI Auto-Aim (100% Guided Missiles + All Turrets)",
+            "360° TurnSpeed Boost · Terminal Homing · RocketBulletHit Snap · Direct TurretAim",
+            "sneeky_legacy_mm",
+            function() return Env.sneeky_legacy_mm end,
+            function(v)
+                Env.sneeky_legacy_mm = v
+                if v then
+                    pcall(enableLegacyRocketMetamethodHook)
+                else
+                    pcall(GunMods.boostGuidedMissileTurnSpeed, nil, false)
+                end
+            end,
+            "Main",
+            290
+        )
+
+        addToggleCard(
+            Pages["Main"],
+            13,
+            "🚤 Lock Submarines (No Player Inside)",
+            "Silent Aim + Auto-Aim detect & lock enemy Submarines (even submerged)",
+            "sneeky_lock_submarines",
+            function() return Env.sneeky_lock_submarines end,
+            function(v) Env.sneeky_lock_submarines = v end,
+            "Main",
+            315
+        )
+
+        addToggleCard(
+            Pages["Main"],
+            14,
+            "✈️ Lock AC-130 Gunship (No Player Inside)",
+            "Silent Aim + Auto-Aim detect & lock enemy AC-130 Gunships only",
+            "sneeky_lock_ac130",
+            function() return Env.sneeky_lock_ac130 end,
+            function(v) Env.sneeky_lock_ac130 = v end,
+            "Main",
+            340
+        )
+
+        addToggleCard(
+            Pages["Main"],
+            15,
+            "🛸 Lock Drones / UAVs (All Types)",
+            "Silent Aim + Auto-Aim lock enemy Drones, UAVs, Reapers, FPV & Kamikaze drones",
+            "sneeky_lock_drones",
+            function() return Env.sneeky_lock_drones end,
+            function(v) Env.sneeky_lock_drones = v end,
+            "Main",
+            25
+        )
+    end
+
+    -- Farm Tab (Cash & Rebirth 1–10 Upgrades ONLY · Auto Base Collector TP · 100% Stop · $500K Auto Rebirth)
     do
         local F = Pages["Farm"]
         local _, farmTitleLbl, farmSubLbl = addStatusCard(
@@ -12831,6 +13852,7 @@ local function buildPlainHubUI(onRefresh, onKill)
             end)
         end)
 
+        -- Lightweight Farm tab live status refresh (runs ONLY when Farm tab is visible!)
         task.spawn(function()
             while Config.Active and myGen == Runtime.Gen and UI.Main and UI.Main.Parent do
                 if UI.Main.Visible and not Config.Minimized and Runtime.activeTabName == "Farm" then
@@ -12854,7 +13876,7 @@ local function buildPlainHubUI(onRefresh, onKill)
         end)
     end
 
-    -- Esp Tab
+    -- Esp Tab (Player ESP + Kill-Cam Full-Vehicle Highlight ESP)
     addStatusCard(
         Pages["Esp"],
         1,
@@ -12937,14 +13959,14 @@ local function buildPlainHubUI(onRefresh, onKill)
         end)
     end)
 
-    -- Vehicles Tab
+    -- Vehicles Tab (Clean: Fire Rate, Bullet Speed, C-RAM Support, Revert & Bulletproof Dump)
     do
         local G = Pages["Vehicles"]
         addStatusCard(
             G,
             1,
             "🚜 Vehicles, Tanks, Helis, Planes, Ships, Subs & C-RAM",
-            "Server-Valid Fire Rate · Laser Spread · AI Ballistic Auto-Aim",
+            "Server-Valid Fire Rate · Bullet Speed (1.18x) · AI Ballistic Auto-Aim",
             Theme.CyberCyan
         )
 
@@ -12960,6 +13982,7 @@ local function buildPlainHubUI(onRefresh, onKill)
             btn.MouseButton1Click:Connect(fire)
         end
 
+        -- Full-Screen High-ZIndex Dump Modal parented to UI.GUI (NEVER clipped or blocked on Mobile/PC!)
         local DumpModal = UILib.new("Frame", {
             Size = UDim2.new(1, 0, 1, 0),
             BackgroundColor3 = Color3.fromRGB(6, 4, 12),
@@ -12986,7 +14009,7 @@ local function buildPlainHubUI(onRefresh, onKill)
             Size = UDim2.new(1, -240, 0, 24),
             Position = UDim2.fromOffset(10, 7),
             BackgroundTransparency = 1,
-            Text = "📋 Vehicle & C-RAM Dump v48",
+            Text = "📋 Vehicle & C-RAM Dump v30",
             TextColor3 = Theme.CyberCyan,
             Font = Enum.Font.GothamBold,
             TextSize = 9,
@@ -13233,7 +14256,7 @@ local function buildPlainHubUI(onRefresh, onKill)
         end)
     end
 
-    -- Visual Tab
+    -- Visual Tab (Korblox Right Leg & Headless Head Only)
     createStatusLabel(Pages["Visual"], "Client Avatar Visuals (Korblox & Headless)", Theme.CyberCyan, false, 9)
     createPerfToggle(Pages["Visual"], "Visual", "Korblox Right Leg", "KorbloxRight", function(on)
         if on then
@@ -13250,7 +14273,7 @@ local function buildPlainHubUI(onRefresh, onKill)
         end
     end)
 
-    -- Performance Tab
+    -- Performance Tab (All controls & live telemetry from Perf Stats)
     do
         local P = Pages["Performance"]
         UI.miscFpsLine  = createStatusLabel(P, "FPS: 60 (1% Low: 60 · Peak: 60) | Jump: 1x (+0 FPS)", Theme.Green, true, 9)
@@ -13340,7 +14363,7 @@ local function buildPlainHubUI(onRefresh, onKill)
         createPerfNumberInput(P, "Cycle Rate (CPU Slice & Workers: 50% - 1000%)", "CycleRate", 50, 1000, false, Perf.applyCycleSettings)
     end
 
-    -- Misc Tab
+    -- Misc Tab (Fly, Walk Speed & Walk on Water)
     do
         local P = Pages["Misc"]
         createStatusLabel(P, "Character Physics & Movement Overrides", Theme.CyberCyan, false, 9)
@@ -13360,11 +14383,11 @@ local function buildPlainHubUI(onRefresh, onKill)
         createPerfToggle(P, "Misc", "Walk on Water (Terrain & Ocean Surface)", "WalkOnWater", CharPhysics.setWalkOnWater)
     end
 
-    -- Settings Tab
+    -- Settings Tab (UI Lifecycle Controls: Integrated Refresh + Rescan Restart, Kill Switch)
     addStatusCard(
         Pages["Settings"],
         1,
-        "🛡️ AI Game & Staff Scanner  |  Toggle Key: ]",
+        "🛡️ AI Game & Staff Scanner",
         M.fmtStr("Game: %s  |  Players: %d  |  VM: %s", GameInfo.gameName, #Players:GetPlayers(), Core.ExecutorName),
         Theme.CyberCyan
     )
@@ -13538,6 +14561,7 @@ local function buildPlainHubUI(onRefresh, onKill)
         end)
     end)
 
+    -- Smart Server Hop (Random Active / Low-Pop / High-Pop + Auto-Retry on Teleport Failure)
     do
         Env.__YUI_HOPPED_JOBS = Env.__YUI_HOPPED_JOBS or {}
         Env.__YUI_HOPPED_JOBS[tostring(game.JobId)] = true
@@ -13680,7 +14704,7 @@ local function buildPlainHubUI(onRefresh, onKill)
                 local found = {}
                 local visited = Env.__YUI_HOPPED_JOBS or {}
 
-                for _ = 1, 3 do
+                for page = 1, 3 do
                     local url = M.fmtStr(
                         "https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=%s&limit=100%s",
                         game.PlaceId, sortOrder, (cursor ~= "" and ("&cursor=" .. cursor) or "")
@@ -13706,6 +14730,7 @@ local function buildPlainHubUI(onRefresh, onKill)
                     cursor = tostring(decoded.nextPageCursor)
                 end
 
+                -- If all servers were previously visited, clear visited cache (except current JobId) and accept any valid server
                 if #found == 0 then
                     Env.__YUI_HOPPED_JOBS = {[tostring(game.JobId)] = true}
                     local url = M.fmtStr("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=%s&limit=100", game.PlaceId, sortOrder)
@@ -13737,6 +14762,7 @@ local function buildPlainHubUI(onRefresh, onKill)
                             return a.ping < b.ping
                         end)
                     else
+                        -- Fisher-Yates shuffle for true Random Active Server Hop
                         for i = #found, 2, -1 do
                             local j = math.random(1, i)
                             found[i], found[j] = found[j], found[i]
@@ -13751,6 +14777,7 @@ local function buildPlainHubUI(onRefresh, onKill)
                         end
                     end
                 else
+                    -- Graceful fallback when executor blocks Roblox Games API
                     if HopBtn and HopBtn.Parent then
                         HopBtn.Text = "🚀 Fallback Teleporting to New Server..."
                     end
@@ -13891,8 +14918,6 @@ end
 ----------------------------------------------------------------
 local function teardownUIOnly()
     Runtime.Gen += 1
-    Runtime.OnHookStatus = nil
-    Runtime.SliderDragging = false
     for _, c in ipairs(Runtime.conns) do
         pcall(function() c:Disconnect() end)
     end
@@ -13951,7 +14976,7 @@ end
 Env.YuiHubPlainUI = destroyAll
 Env.__YUI_HUB_CLEANUP = destroyAll
 
--- Run AI Game & Staff Scanner FIRST, then open Yui Hub UI and start Combat + Aim Lock + FOV + Wallcheck + ESP + Perf + Visuals
+-- Run AI Game & Staff Scanner FIRST, then open Yui Hub UI and start Silent Aim + FOV + Wallcheck + ESP + Perf + Visuals
 ThreatScanner.runLoadingScanner(function()
     startCombatAndVisualSystems()
     buildPlainHubUI(hardRefresh, destroyAll)
