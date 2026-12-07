@@ -2962,6 +2962,13 @@ LiveHookRefs.localMouse = nil
 LiveHookRefs.bfToolRemotes = {}
 LiveHookRefs.bfGunRemotes = {}
 LiveHookRefs.bfRegisterHitRemote = nil
+LiveHookRefs.targetOnlyParams = nil
+LiveHookRefs.targetOnlyLastPart = nil
+LiveHookRefs.lastSkillCastT = -100
+LiveHookRefs.skillLockedPart = nil
+LiveHookRefs.skillLockedChar = nil
+LiveHookRefs.skillDashSteers = 0
+LiveHookRefs.skillBtnHooked = setmetatable({}, {__mode = "k"})
 LiveHookRefs.overHub = false
 LiveHookRefs.textBoxFocused = false
 LiveHookRefs.purchaseOpen = false
@@ -3060,10 +3067,8 @@ local function updateSkillAimbotState(dt)
                             local cLow = ch.Name:lower()
                             if cLow == "leftclickremote" or cLow:find("leftclick", 1, true) then
                                 tMap[ch] = "leftclick"
-                            elseif cLow == "remoteevent" or cLow == "remotefunction"
-                                or cLow:find("skill", 1, true) or cLow:find("shoot", 1, true)
-                                or cLow:find("fire", 1, true) or cLow:find("attack", 1, true)
-                                or cLow:find("cast", 1, true) or cLow:find("ability", 1, true) then
+                            else
+                                -- Capture EVERY skill/manual-target remote inside any Fighting Style, Fruit, Sword or Gun Tool!
                                 tMap[ch] = "skill"
                             end
                         end
@@ -3073,7 +3078,6 @@ local function updateSkillAimbotState(dt)
         end
         scanToolBox(myCharNow)
         scanToolBox(Player:FindFirstChildOfClass("Backpack"))
-        LiveHookRefs.bfToolRemotes = tMap
 
         local gMap = {}
         local mods = ReplicatedStorage:FindFirstChild("Modules")
@@ -3086,17 +3090,67 @@ local function updateSkillAimbotState(dt)
                         gMap[ch] = true
                     elseif nl == "re/registerhit" or nl:find("registerhit", 1, true) then
                         LiveHookRefs.bfRegisterHitRemote = ch
+                    elseif nl:find("skill", 1, true) or nl:find("ability", 1, true) then
+                        tMap[ch] = "skill"
                     end
                 end
             end
         end
+        LiveHookRefs.bfToolRemotes = tMap
         LiveHookRefs.bfGunRemotes = gMap
+
+        -- Bind Blox Fruits mobile Z/X/C/V/F skill buttons so manual-targeting dashes arm BEFORE frame 0!
+        pcall(function()
+            local pg = Player:FindFirstChildOfClass("PlayerGui")
+            local mainGui = pg and pg:FindFirstChild("Main")
+            local skillsBox = mainGui and mainGui:FindFirstChild("Skills")
+            if skillsBox then
+                local hooked = LiveHookRefs.skillBtnHooked
+                for _, d in ipairs(skillsBox:GetDescendants()) do
+                    if (d:IsA("TextButton") or d:IsA("ImageButton")) and not hooked[d] then
+                        hooked[d] = true
+                        local function armFromMobileBtn()
+                            if Config.Active and Env.bf_skill_aimbot and LiveHookRefs.targetActive then
+                                LiveHookRefs.lastSkillCastT = M.clock()
+                                LiveHookRefs.skillLockedPart = LiveHookRefs.targetPart
+                                LiveHookRefs.skillLockedChar = LiveHookRefs.targetChar
+                                if Core.faceRootTowardAim then Core.faceRootTowardAim() end
+                            end
+                        end
+                        Core.trackCombat(d.MouseButton1Down:Connect(armFromMobileBtn))
+                        Core.trackCombat(d.Activated:Connect(armFromMobileBtn))
+                    end
+                end
+            end
+        end)
     end
 
     local ab = Runtime.Aimbot
     if Config.Active and Env.bf_skill_aimbot and cam then
         local tPart, _, tChar, tPlr, tKind = getTarget(LiveHookRefs.localPosValid and LiveHookRefs.localRootPos or cam.CFrame.Position, false)
+        -- During an active manual-targeting skill cast (0.85s), keep the same target locked so dashes never snap mid-flight!
+        if (now - (LiveHookRefs.lastSkillCastT or -100)) <= 0.85
+            and LiveHookRefs.skillLockedPart and LiveHookRefs.skillLockedPart.Parent
+            and LiveHookRefs.skillLockedChar and LiveHookRefs.skillLockedChar.Parent then
+            local sHum = LiveHookRefs.skillLockedChar:FindFirstChildOfClass("Humanoid")
+            if not sHum or sHum.Health > 0 then
+                tPart = LiveHookRefs.skillLockedPart
+                tChar = LiveHookRefs.skillLockedChar
+                tPlr = Players:GetPlayerFromCharacter(tChar)
+                tKind = tPlr and "Player" or (Core.isBloxFruitsBossModel(tChar, sHum) and "Boss" or "NPC")
+            end
+        end
         if tPart and tPart.Parent then
+            if not tPart.CanQuery then pcall(function() tPart.CanQuery = true end) end
+            if LiveHookRefs.targetOnlyLastPart ~= tPart then
+                LiveHookRefs.targetOnlyLastPart = tPart
+                local top = RaycastParams.new()
+                top.FilterType = Enum.RaycastFilterType.Include
+                top.FilterDescendantsInstances = {tPart}
+                top.IgnoreWater = true
+                top.RespectCanCollide = false
+                LiveHookRefs.targetOnlyParams = top
+            end
             local isNpcTgt = (tPlr == nil and tChar ~= nil)
             local sEntry = (tPlr and PlayerCache[tPlr]) or (isNpcTgt and Runtime.BloxFruits.npcCache[tChar]) or nil
             local sVel = getPartVelocity(tPart, sEntry)
@@ -3173,11 +3227,144 @@ local function updateSkillAimbotState(dt)
     end
 end
 
+-- Faces ONLY HumanoidRootPart yaw toward aimPos (NEVER moves Camera!) when casting manual-targeting skills
+function Core.faceRootTowardAim()
+    local refs = LiveHookRefs
+    if not (Config.Active and Env.bf_skill_aimbot and refs.targetActive) then return end
+    if Config.FlyEnabled then return end
+    local char = Player.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not (hrp and hrp.Parent and hum and hum.Health > 0) or hum.SeatPart then return end
+    local aimPt = refs.aimPos
+    local hrpPos = hrp.Position
+    local flatTarget = Vector3.new(aimPt.X, hrpPos.Y, aimPt.Z)
+    if (flatTarget - hrpPos).Magnitude > 1.0 then
+        pcall(function()
+            hrp.CFrame = CFrame.lookAt(hrpPos, flatTarget)
+        end)
+    end
+end
+
+-- Steers ONLY Blox Fruits manual-targeting skill physics (BodyVelocity / LinearVelocity / BodyGyro / AlignOrientation / dash impulse)
+-- Straight toward the locked enemy — NEVER affects normal Q-dash or user Camera!
+function Core.stepManualSkillDashLock()
+    local refs = LiveHookRefs
+    if not (Config.Active and Env.bf_skill_aimbot and refs.targetActive) then return end
+    if Config.FlyEnabled then return end
+    local now = M.clock()
+    local sinceCast = now - (refs.lastSkillCastT or -100)
+    if sinceCast > 1.25 then return end
+
+    local char = Player.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not (hrp and hrp.Parent and hum and hum.Health > 0) or hum.SeatPart then return end
+
+    local aimPt = refs.aimPos
+    local hrpPos = hrp.Position
+    local toTgt = aimPt - hrpPos
+    local dist = toTgt.Magnitude
+    -- Grab / barrage safety brake: stop steering within 4.5 studs so Godhuman Z/C grab lands cleanly!
+    if dist <= 4.5 then return end
+    local dir = toTgt / dist
+    local flatLookTarget = Vector3.new(aimPt.X, hrpPos.Y, aimPt.Z)
+
+    local steeredMover = false
+    for _, ch in ipairs(hrp:GetChildren()) do
+        -- Never touch our own Fly physics instances
+        if ch ~= CharPhysics.bodyVel and ch ~= CharPhysics.bodyGyro
+            and ch ~= CharPhysics.flyLinVel and ch ~= CharPhysics.flyAlign then
+            if ch:IsA("BodyVelocity") then
+                local v = ch.Velocity
+                local spd = v.Magnitude
+                if spd >= 28 then
+                    ch.Velocity = dir * spd
+                    steeredMover = true
+                end
+            elseif ch:IsA("LinearVelocity") then
+                local v = ch.VectorVelocity
+                local spd = v.Magnitude
+                if spd >= 28 then
+                    ch.VectorVelocity = dir * spd
+                    steeredMover = true
+                end
+            elseif ch:IsA("BodyGyro") then
+                ch.CFrame = CFrame.lookAt(hrpPos, aimPt)
+                steeredMover = true
+            elseif ch:IsA("AlignOrientation") then
+                ch.CFrame = CFrame.lookAt(hrpPos, aimPt)
+                steeredMover = true
+            elseif ch:IsA("BodyPosition") then
+                local bp = ch.Position
+                if (bp - hrpPos).Magnitude > 4 and (bp - hrpPos):Dot(dir) < 0 then
+                    ch.Position = aimPt
+                    steeredMover = true
+                end
+            end
+        end
+    end
+
+    if steeredMover then
+        refs.skillDashSteers += 1
+        if (flatLookTarget - hrpPos).Magnitude > 1.0 then
+            pcall(function()
+                hrp.CFrame = CFrame.lookAt(hrpPos, flatLookTarget)
+            end)
+        end
+    elseif sinceCast <= 0.45 then
+        -- Fallback for impulse-based dashes (no BodyVelocity): redirect backward/off-axis launch velocity straight at target!
+        local curVel = hrp.AssemblyLinearVelocity
+        local horizVel = Vector3.new(curVel.X, 0, curVel.Z)
+        local spd = curVel.Magnitude
+        if horizVel.Magnitude >= 55 and (curVel / spd):Dot(dir) < 0.55 then
+            pcall(function()
+                hrp.AssemblyLinearVelocity = dir * spd
+                if (flatLookTarget - hrpPos).Magnitude > 1.0 then
+                    hrp.CFrame = CFrame.lookAt(hrpPos, flatLookTarget)
+                end
+            end)
+            refs.skillDashSteers += 1
+        end
+    end
+end
+
 local function startSkillTrackingLoops()
+    local function bindDashWatcher(char)
+        if not char then return end
+        local hrp = char:FindFirstChild("HumanoidRootPart") or char:WaitForChild("HumanoidRootPart", 5)
+        if not hrp then return end
+        Core.trackCombat(hrp.ChildAdded:Connect(function(ch)
+            if not (Config.Active and Env.bf_skill_aimbot and LiveHookRefs.targetActive) or Config.FlyEnabled then return end
+            if (M.clock() - (LiveHookRefs.lastSkillCastT or -100)) > 1.25 then return end
+            if ch:IsA("BodyVelocity") or ch:IsA("LinearVelocity") or ch:IsA("BodyGyro") or ch:IsA("AlignOrientation") then
+                Core.stepManualSkillDashLock()
+                task.defer(Core.stepManualSkillDashLock)
+            end
+        end))
+    end
+    bindDashWatcher(Player.Character)
+    Core.trackCombat(Player.CharacterAdded:Connect(bindDashWatcher))
+
+    -- Arm manual-targeting skill window on PC Z/X/C/V/F press BEFORE frame 0!
+    Core.trackCombat(UIS.InputBegan:Connect(function(input, gp)
+        if gp or not (Config.Active and Env.bf_skill_aimbot and LiveHookRefs.targetActive) then return end
+        if UIS:GetFocusedTextBox() ~= nil then return end
+        local kc = input.KeyCode
+        if kc == Enum.KeyCode.Z or kc == Enum.KeyCode.X or kc == Enum.KeyCode.C or kc == Enum.KeyCode.V or kc == Enum.KeyCode.F then
+            LiveHookRefs.lastSkillCastT = M.clock()
+            LiveHookRefs.skillLockedPart = LiveHookRefs.targetPart
+            LiveHookRefs.skillLockedChar = LiveHookRefs.targetChar
+            Core.faceRootTowardAim()
+        end
+    end))
+
     Core.trackCombat(RunService.RenderStepped:Connect(function(dt)
         updateSkillAimbotState(dt)
+        Core.stepManualSkillDashLock()
     end))
     Core.trackCombat(RunService.Heartbeat:Connect(function(dt)
+        Core.stepManualSkillDashLock()
         if not Config.Active then return end
         lastCombatDt = M.clamp(dt or (1 / 60), 0.001, 0.1)
         for plr, entry in pairs(PlayerCache) do
@@ -3341,6 +3528,12 @@ local function setupBloxFruitsSkillHooks()
                         unitD = delta.Unit
                     end
 
+                    if bfToolKind == "skill" then
+                        refs.lastSkillCastT = M.clock()
+                        refs.skillLockedPart = refs.targetPart
+                        refs.skillLockedChar = refs.targetChar
+                    end
+
                     if bfToolKind == "leftclick" then
                         -- Blox Fruits Fruit/Weapon M1 LeftClickRemote(unitDirVec, combo)
                         for i = 1, M.min(nArgs, 3) do
@@ -3462,15 +3655,27 @@ local function setupBloxFruitsSkillHooks()
             local origin, direction, params = ...
             if typeof(origin) == "Vector3" and typeof(direction) == "Vector3" then
                 local dMag = direction.Magnitude
-                -- Only redirect long skill/mouse aim rays (>= 45 studs) so dash/ground/Poppercam physics rays are NEVER touched!
+                -- Redirect long skill/mouse aim rays (>= 45 studs) directly onto targetPart via Include-only RaycastParams!
+                -- Completely prevents rays from ever hitting ground slopes or Godhuman Z's own VFX sphere behind the player!
                 if dMag >= 45 then
                     local nearCam = (origin - refs.camPos).Magnitude <= 35
                     local nearChar = refs.localPosValid and ((origin - refs.localHeadPos).Magnitude <= 35 or (origin - refs.localRootPos).Magnitude <= 35)
                     if nearCam or nearChar then
-                        local toTgt = refs.aimPos - origin
+                        local aimPt = refs.aimPos
+                        local fUnit = refs.forwardUnit
+                        local top = refs.targetOnlyParams
+                        if top and refs.targetPart and refs.targetPart.Parent then
+                            local probeOrigin = aimPt - fUnit * 3
+                            Runtime.BloxFruits.rayRedirs += 1
+                            if setnamecallmethod then setnamecallmethod(method) end
+                            local hitRes = oldNc(self, probeOrigin, fUnit * 6, top)
+                            if hitRes then
+                                return hitRes
+                            end
+                        end
+                        local toTgt = aimPt - origin
                         local tMag = toTgt.Magnitude
-                        -- Forward-alignment guard: NEVER redirect if origin->aimPt opposes player->aimPt (prevents between-cam-and-player flips!)
-                        if tMag > 0.5 and toTgt:Dot(refs.forwardUnit) > 0 then
+                        if tMag > 0.5 and toTgt:Dot(fUnit) > 0 then
                             local newDir = (toTgt / tMag) * M.max(dMag, tMag + 25)
                             Runtime.BloxFruits.rayRedirs += 1
                             if setnamecallmethod then setnamecallmethod(method) end
@@ -3490,17 +3695,11 @@ local function setupBloxFruitsSkillHooks()
                     local nearCam = (origin - refs.camPos).Magnitude <= 35
                     local nearChar = refs.localPosValid and ((origin - refs.localHeadPos).Magnitude <= 35 or (origin - refs.localRootPos).Magnitude <= 35)
                     if nearCam or nearChar then
-                        local toTgt = refs.aimPos - origin
-                        local tMag = toTgt.Magnitude
-                        if tMag > 0.5 and toTgt:Dot(refs.forwardUnit) > 0 then
-                            local newRay = Ray.new(origin, (toTgt / tMag) * M.max(dMag, tMag + 25))
+                        local tPart = refs.targetPart
+                        if tPart and tPart.Parent then
+                            -- Return exact enemy part & position directly so legacy mouse rays NEVER hit grass/VFX behind player!
                             Runtime.BloxFruits.rayRedirs += 1
-                            local nRest = select("#", ...)
-                            if setnamecallmethod then setnamecallmethod(method) end
-                            if nRest >= 2 then
-                                return oldNc(self, newRay, select(2, ...))
-                            end
-                            return oldNc(self, newRay)
+                            return tPart, refs.aimPos, -refs.forwardUnit, Enum.Material.Plastic
                         end
                     end
                 end
@@ -3566,7 +3765,7 @@ local function setupBloxFruitsSkillHooks()
 
     if Env.__YUI_WT_MM_V36_HOOKED then
         Runtime.BloxFruits.hooked = true
-        Runtime.HookStatus = "Blox Fruits Nearest Skill Aimbot Active (360° Nearest · Free Camera)"
+        Runtime.HookStatus = "Blox Fruits Nearest Skill Aimbot Active (Manual Skills + Dash Lock · Free Cam)"
         return true
     end
 
@@ -3604,7 +3803,7 @@ local function setupBloxFruitsSkillHooks()
     if oldNc or oldIdx then
         Env.__YUI_WT_MM_V36_HOOKED = true
         Runtime.BloxFruits.hooked = true
-        Runtime.HookStatus = "Blox Fruits Nearest Skill Aimbot Active (360° Nearest · Free Camera)"
+        Runtime.HookStatus = "Blox Fruits Nearest Skill Aimbot Active (Manual Skills + Dash Lock · Free Cam)"
         return true
     end
     Runtime.HookStatus = "Executor missing hookmetamethod (Limited skill hook)"
