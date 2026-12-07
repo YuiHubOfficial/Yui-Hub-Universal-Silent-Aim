@@ -143,6 +143,7 @@ if Env.bf_safezone_skip == nil then Env.bf_safezone_skip = true end
 Env.sneeky_fov_size = nil
 Env.sneeky_fov_toggle = nil
 if Env.sneeky_esp == nil then Env.sneeky_esp = true end
+if Env.bf_macro_enabled == nil then Env.bf_macro_enabled = false end
 
 local cloneref = (type(cloneref) == "function" and cloneref)
     or (type(clonereference) == "function" and clonereference)
@@ -395,6 +396,14 @@ local Runtime = {
         gunRedirs      = 0,
         hitRedirs      = 0,
         rayRedirs      = 0,
+    },
+    Macro             = {
+        running        = false,
+        runId          = 0,
+        floatGui       = nil,
+        floatBtn       = nil,
+        floatStroke    = nil,
+        conns          = {},
     },
 }
 
@@ -5935,10 +5944,409 @@ do
     end
 end
 
+----------------------------------------------------------------
+-- Blox Fruits 1-Click Fast Combo Macro (Saber X C -> Godhuman X C Z)
+----------------------------------------------------------------
+do
+    local MC = Runtime.Macro
+    local VIM = nil
+    pcall(function() VIM = SafeService("VirtualInputManager") end)
+
+    local VK_MAP = {
+        Z = 0x5A,
+        X = 0x58,
+        C = 0x43,
+    }
+    local KC_MAP = {
+        Z = Enum.KeyCode.Z,
+        X = Enum.KeyCode.X,
+        C = Enum.KeyCode.C,
+    }
+
+    local function setFloatLabel(txt, col)
+        if MC.floatBtn and MC.floatBtn.Parent then
+            MC.floatBtn.Text = txt
+            if col then
+                MC.floatBtn.TextColor3 = col
+            end
+        end
+    end
+
+    local function findOwnedTool(kind)
+        local char = Player.Character
+        local bp = Player:FindFirstChildOfClass("Backpack")
+        local bestExact, bestFuzzy = nil, nil
+
+        local function scanBox(box)
+            if not box then return end
+            for _, item in ipairs(box:GetChildren()) do
+                if item:IsA("Tool") then
+                    local nl = item.Name:lower():gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+                    if kind == "saber" then
+                        if nl == "saber" or nl == "saber v2" then
+                            bestExact = item
+                        elseif not bestFuzzy and nl:find("saber", 1, true) then
+                            bestFuzzy = item
+                        end
+                    elseif kind == "godhuman" then
+                        if nl == "godhuman" or nl == "god human" then
+                            bestExact = item
+                        elseif not bestFuzzy and (nl:find("godhuman", 1, true) or (nl:find("god", 1, true) and nl:find("human", 1, true))) then
+                            bestFuzzy = item
+                        end
+                    end
+                end
+            end
+        end
+
+        scanBox(char)
+        if not bestExact then
+            scanBox(bp)
+        end
+        return bestExact or bestFuzzy
+    end
+
+    local function safeEquipTool(kind, myRunId)
+        local char = Player.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not (char and char.Parent and hum and hum.Health > 0) then
+            return false, nil
+        end
+        local tool = findOwnedTool(kind)
+        if not (tool and tool.Parent) then
+            return false, nil
+        end
+        if tool.Parent == char then
+            LiveHookRefs.lastTool = nil
+            return true, tool
+        end
+
+        pcall(function() hum:EquipTool(tool) end)
+        if tool.Parent ~= char then
+            pcall(function() tool.Parent = char end)
+        end
+
+        local t0 = M.clock()
+        while tool.Parent ~= char and (M.clock() - t0) < 0.10 do
+            if not (Config.Active and Env.bf_macro_enabled and MC.runId == myRunId) then
+                return false, nil
+            end
+            RunService.Heartbeat:Wait()
+        end
+
+        LiveHookRefs.lastTool = nil
+        task.wait(0.02)
+        return (tool.Parent == char), tool
+    end
+
+    local function triggerMobileSkillButtonFallback(keyLetter)
+        local fired = false
+        pcall(function()
+            local pg = Player:FindFirstChildOfClass("PlayerGui")
+            local mainGui = pg and pg:FindFirstChild("Main")
+            local skillsBox = mainGui and mainGui:FindFirstChild("Skills")
+            if not skillsBox then return end
+            local targetBtn = nil
+            for _, d in ipairs(skillsBox:GetDescendants()) do
+                if (d:IsA("TextButton") or d:IsA("ImageButton")) and d.Visible then
+                    local dn = d.Name:upper()
+                    if dn == keyLetter or dn:sub(1, 1) == keyLetter then
+                        targetBtn = d
+                        break
+                    end
+                    local keyLbl = d:FindFirstChild("Title") or d:FindFirstChildOfClass("TextLabel")
+                    if keyLbl and keyLbl:IsA("TextLabel") and keyLbl.Text:upper():gsub("%s+", "") == keyLetter then
+                        targetBtn = d
+                        break
+                    end
+                end
+            end
+            if targetBtn then
+                if type(firesignal) == "function" then
+                    pcall(firesignal, targetBtn.MouseButton1Down)
+                    pcall(firesignal, targetBtn.Activated)
+                    pcall(firesignal, targetBtn.MouseButton1Click)
+                    pcall(firesignal, targetBtn.MouseButton1Up)
+                    fired = true
+                elseif type(getconnections) == "function" then
+                    for _, sig in ipairs({targetBtn.MouseButton1Down, targetBtn.Activated, targetBtn.MouseButton1Up}) do
+                        local okC, conns = pcall(getconnections, sig)
+                        if okC and type(conns) == "table" then
+                            for _, conn in ipairs(conns) do
+                                if conn and type(conn.Fire) == "function" then
+                                    pcall(conn.Fire, conn)
+                                    fired = true
+                                elseif conn and type(conn.Function) == "function" then
+                                    pcall(conn.Function)
+                                    fired = true
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end)
+        return fired
+    end
+
+    local function pressSkillKey(keyLetter, holdSec, myRunId)
+        if not (Config.Active and Env.bf_macro_enabled and MC.runId == myRunId) then
+            return false
+        end
+        local char = Player.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not (char and char.Parent and hum and hum.Health > 0) then
+            return false
+        end
+
+        -- Sync Skill Aimbot & manual dash lock cleanly right before firing each skill!
+        if Env.bf_skill_aimbot and LiveHookRefs.targetActive then
+            LiveHookRefs.lastSkillCastT = M.clock()
+            LiveHookRefs.skillLockedPart = LiveHookRefs.targetPart
+            LiveHookRefs.skillLockedChar = LiveHookRefs.targetChar
+            pcall(Core.faceRootTowardAim)
+        end
+
+        local kc = KC_MAP[keyLetter]
+        local vk = VK_MAP[keyLetter]
+        local sent = false
+
+        if VIM and kc then
+            local okDown = pcall(VIM.SendKeyEvent, VIM, true, kc, false, game)
+            if okDown then
+                sent = true
+                task.wait(holdSec or 0.025)
+                pcall(VIM.SendKeyEvent, VIM, false, kc, false, game)
+            end
+        end
+
+        if not sent and type(keypress) == "function" and type(keyrelease) == "function" and vk then
+            local okKp = pcall(keypress, vk)
+            if okKp then
+                sent = true
+                task.wait(holdSec or 0.025)
+                pcall(keyrelease, vk)
+            end
+        end
+
+        if not sent then
+            triggerMobileSkillButtonFallback(keyLetter)
+            task.wait(holdSec or 0.025)
+        end
+
+        return true
+    end
+
+    local function safeWait(sec, myRunId)
+        local t0 = M.clock()
+        while (M.clock() - t0) < sec do
+            if not (Config.Active and Env.bf_macro_enabled and MC.runId == myRunId) then
+                return false
+            end
+            local char = Player.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            if not (char and char.Parent and hum and hum.Health > 0) then
+                return false
+            end
+            task.wait(0.015)
+        end
+        return true
+    end
+
+    function MC.runCombo()
+        if MC.running or not (Config.Active and Env.bf_macro_enabled) then
+            return
+        end
+        local char = Player.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not (char and char.Parent and hum and hum.Health > 0) then
+            setFloatLabel("⚠️ NOT READY", Theme.Yellow)
+            task.delay(0.65, function()
+                if not MC.running then setFloatLabel("⚡ COMBO", Theme.Text) end
+            end)
+            return
+        end
+
+        MC.running = true
+        MC.runId += 1
+        local myRunId = MC.runId
+        Core.playMeowSFX()
+
+        task.spawn(function()
+            local okRun = pcall(function()
+                local anyFired = false
+
+                -- 1. SABER: X -> C
+                local hasSaber = safeEquipTool("saber", myRunId)
+                if hasSaber then
+                    anyFired = true
+                    setFloatLabel("⚔️ SABER X", Theme.CyberCyan)
+                    if not pressSkillKey("X", 0.025, myRunId) then return end
+                    if not safeWait(0.155, myRunId) then return end
+
+                    setFloatLabel("⚔️ SABER C", Theme.CyberCyan)
+                    if not pressSkillKey("C", 0.025, myRunId) then return end
+                    if not safeWait(0.165, myRunId) then return end
+                end
+
+                if not (Config.Active and Env.bf_macro_enabled and MC.runId == myRunId) then return end
+
+                -- 2. GODHUMAN: X -> C -> Z
+                local hasGH = safeEquipTool("godhuman", myRunId)
+                if hasGH then
+                    anyFired = true
+                    setFloatLabel("👊 GH X", Theme.SakuraPink)
+                    if not pressSkillKey("X", 0.025, myRunId) then return end
+                    if not safeWait(0.155, myRunId) then return end
+
+                    setFloatLabel("👊 GH C", Theme.SakuraPink)
+                    if not pressSkillKey("C", 0.025, myRunId) then return end
+                    if not safeWait(0.165, myRunId) then return end
+
+                    setFloatLabel("👊 GH Z", Theme.SakuraPink)
+                    if not pressSkillKey("Z", 0.025, myRunId) then return end
+                    if not safeWait(0.060, myRunId) then return end
+                end
+
+                if MC.runId == myRunId then
+                    if anyFired then
+                        setFloatLabel("✅ DONE", Theme.Green)
+                    else
+                        setFloatLabel("⚠️ NO TOOLS", Theme.Yellow)
+                    end
+                end
+            end)
+
+            -- Guaranteed key release cleanup (never leave any key stuck!)
+            if VIM then
+                pcall(VIM.SendKeyEvent, VIM, false, Enum.KeyCode.X, false, game)
+                pcall(VIM.SendKeyEvent, VIM, false, Enum.KeyCode.C, false, game)
+                pcall(VIM.SendKeyEvent, VIM, false, Enum.KeyCode.Z, false, game)
+            end
+            if type(keyrelease) == "function" then
+                pcall(keyrelease, 0x58)
+                pcall(keyrelease, 0x43)
+                pcall(keyrelease, 0x5A)
+            end
+
+            if MC.runId == myRunId then
+                MC.running = false
+                if not okRun then
+                    setFloatLabel("⚡ COMBO", Theme.Text)
+                else
+                    task.delay(0.45, function()
+                        if not MC.running and MC.runId == myRunId then
+                            setFloatLabel("⚡ COMBO", Theme.Text)
+                        end
+                    end)
+                end
+            end
+        end)
+    end
+
+    function MC.destroyFloatingButton()
+        MC.runId += 1
+        MC.running = false
+        for i = #MC.conns, 1, -1 do
+            pcall(function() MC.conns[i]:Disconnect() end)
+            MC.conns[i] = nil
+        end
+        if MC.floatGui then
+            pcall(function() MC.floatGui:Destroy() end)
+            MC.floatGui = nil
+            MC.floatBtn = nil
+            MC.floatStroke = nil
+        end
+    end
+
+    function MC.setEnabled(on)
+        Env.bf_macro_enabled = (on == true)
+        MC.destroyFloatingButton()
+        if not (on and Config.Active) then
+            return
+        end
+
+        local fg = UILib.new("ScreenGui", {
+            ResetOnSpawn = false,
+            DisplayOrder = Core.getDisplayOrder(6, 57),
+            IgnoreGuiInset = true,
+        })
+        Core.protectGui(fg)
+        MC.floatGui = fg
+
+        local btn = UILib.new("TextButton", {
+            Size = UDim2.fromOffset(132, 38),
+            Position = UDim2.new(1, -154, 0.56, 0),
+            BackgroundColor3 = Theme.BgGlass,
+            BackgroundTransparency = 0.06,
+            Text = "⚡ COMBO",
+            TextColor3 = Theme.Text,
+            Font = Enum.Font.GothamBold,
+            TextSize = 11,
+            AutoButtonColor = false,
+            Active = true,
+        }, fg)
+        UILib.corner(btn, UDim.new(1, 0))
+        UILib.gradient(btn, Color3.fromRGB(48, 18, 66), Color3.fromRGB(20, 14, 34), 45)
+        MC.floatStroke = UILib.stroke(btn, Theme.CyberCyan, 1.8, 0.10)
+        UILib.attachPressSpring(btn)
+        MC.floatBtn = btn
+
+        -- Draggable Mobile Touch + PC Mouse with 12px drag deadzone (tap = fire combo, drag = move button!)
+        local dragging, dragInput, dragStart, startPos, moved = false, nil, nil, nil, false
+        MC.conns[#MC.conns + 1] = btn.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                dragging = true
+                dragInput = input
+                dragStart = Vector2.new(input.Position.X, input.Position.Y)
+                startPos = btn.Position
+                moved = false
+            end
+        end)
+        MC.conns[#MC.conns + 1] = UIS.InputChanged:Connect(function(input)
+            if not dragging or not btn.Parent then return end
+            if input == dragInput or input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+                local d = Vector2.new(input.Position.X, input.Position.Y) - dragStart
+                if d.Magnitude > 12 then
+                    moved = true
+                end
+                if moved then
+                    btn.Position = UDim2.new(
+                        startPos.X.Scale,
+                        startPos.X.Offset + d.X,
+                        startPos.Y.Scale,
+                        startPos.Y.Offset + d.Y
+                    )
+                end
+            end
+        end)
+        MC.conns[#MC.conns + 1] = UIS.InputEnded:Connect(function(input)
+            if dragging and (input == dragInput or input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+                dragging = false
+                dragInput = nil
+                if not moved then
+                    MC.runCombo()
+                end
+            end
+        end)
+    end
+
+    function MC.start()
+        if Env.bf_macro_enabled then
+            MC.setEnabled(true)
+        end
+    end
+
+    function MC.stop()
+        MC.destroyFloatingButton()
+    end
+end
+
 local function startCombatAndVisualSystems()
     initPlayerCache()
     startSkillTrackingLoops()
     Runtime.Aimbot.start()
+    Runtime.Macro.start()
     if Config.HideNameEnabled then
         task.defer(Visuals.refreshHideNames)
     end
@@ -5950,6 +6358,7 @@ end
 local function stopCombatAndVisualSystems()
     playerCacheLoopStarted = false
     if Runtime.Aimbot and Runtime.Aimbot.stop then pcall(Runtime.Aimbot.stop) end
+    if Runtime.Macro and Runtime.Macro.stop then pcall(Runtime.Macro.stop) end
     for _, c in ipairs(Runtime.combatConns) do
         pcall(function() c:Disconnect() end)
     end
@@ -6019,7 +6428,7 @@ local function buildPlainHubUI(onRefresh, onKill)
     local TabButtons = Runtime.TabButtons
     local myGen = Runtime.Gen
 
-    local TabNames = {"Main", "Esp", "Visual", "Performance", "Misc", "Settings"}
+    local TabNames = {"Main", "Macro", "Esp", "Visual", "Performance", "Misc", "Settings"}
     local ActiveTabPill, TabBtnHolder = UILib.createMainChrome(UI, myGen, 508, 344, 34, #TabNames)
     local switchTab = UILib.createTabPages(UI, Pages, TabButtons, TabNames, TabBtnHolder, ActiveTabPill)
     switchTab("Main")
@@ -6507,6 +6916,19 @@ local function buildPlainHubUI(onRefresh, onKill)
         function(v) Runtime.Aimbot.setFloatingSwitcher(v) end,
         "Main",
         235
+    )
+
+    -- Macro Tab (Single Toggle Button -> Floating 1-Click Saber X C + Godhuman X C Z Combo Button)
+    addToggleCard(
+        Pages["Macro"],
+        1,
+        "⚡ Saber + Godhuman 1-Click Macro",
+        "ON: Shows floating button • 1 click casts Saber X C -> Godhuman X C Z (~0.9s)",
+        "bf_macro_enabled",
+        function() return Env.bf_macro_enabled end,
+        function(v) Runtime.Macro.setEnabled(v) end,
+        "Macro",
+        30
     )
 
     -- Esp Tab (Player ESP Only — Clean Blox Fruits Build)
