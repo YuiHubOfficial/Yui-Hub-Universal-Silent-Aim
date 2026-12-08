@@ -5,7 +5,8 @@
       - Neural AI Scanner v5: Audits Game Info, Environment & Server Staff/Admin Threats First
       - Blox Fruits Skill-Only Aimbot (360° Nearest Target · Locks ONLY Skills/M1/Guns — NEVER Moves User Camera!)
       - Granular Target Selector: Choose Players, NPCs (Mobs), Bosses & Sea Beasts Independently + Wallcheck
-      - Zero-Lag Player ESP (Name | Health | Studs)
+      - Blox Fruits Native-Style ESP (Pirate=Red · Marine=Blue · Level · HP · Studs · Inf Range)
+      - 1-Click Instant Macro (Saber X -> Z -> Godhuman X -> C -> Z)
 ]]
 
 if not game:IsLoaded() then
@@ -2507,12 +2508,63 @@ function Core.isBloxFruitsAlly(plr)
     return okGui and allied == true
 end
 
+function Core.getPlayerFaction(plr)
+    if not plr then return "Neutral" end
+    local team = plr.Team
+    if team and type(team.Name) == "string" then
+        local tn = team.Name:lower()
+        if tn:find("marine", 1, true) then return "Marines" end
+        if tn:find("pirate", 1, true) then return "Pirates" end
+    end
+    local data = plr:FindFirstChild("Data")
+    if data then
+        local fac = data:FindFirstChild("Faction") or data:FindFirstChild("Team")
+        if fac and fac:IsA("ValueBase") and type(fac.Value) == "string" then
+            local fv = fac.Value:lower()
+            if fv:find("marine", 1, true) then return "Marines" end
+            if fv:find("pirate", 1, true) then return "Pirates" end
+        end
+    end
+    local attr = plr:GetAttribute("Team") or plr:GetAttribute("Faction")
+    if type(attr) == "string" then
+        local al = attr:lower()
+        if al:find("marine", 1, true) then return "Marines" end
+        if al:find("pirate", 1, true) then return "Pirates" end
+    end
+    return "Neutral"
+end
+
+function Core.getPlayerLevel(plr)
+    if not plr then return nil end
+    local data = plr:FindFirstChild("Data")
+    if data then
+        local lv = data:FindFirstChild("Level")
+        if lv and lv:IsA("ValueBase") and lv.Value ~= nil then
+            return tonumber(lv.Value) or lv.Value
+        end
+    end
+    local ls = plr:FindFirstChild("leaderstats")
+    if ls then
+        local lv = ls:FindFirstChild("Level") or ls:FindFirstChild("Lvl") or ls:FindFirstChild("Lv")
+        if lv and lv:IsA("ValueBase") and lv.Value ~= nil then
+            return tonumber(lv.Value) or lv.Value
+        end
+    end
+    local attrLv = plr:GetAttribute("Level")
+    if attrLv ~= nil then
+        return tonumber(attrLv) or attrLv
+    end
+    return nil
+end
+
 function Core.isTeammatePlayer(plr)
     if Env.bf_teamcheck == false then return false end
     if not (plr and Player and plr ~= Player) then return false end
     if Core.isBloxFruits() then
-        -- Marines cannot hurt fellow Marines; Pirates CAN fight Pirates unless Allied
-        if Player.Team and plr.Team and Player.Team.Name == "Marines" and plr.Team.Name == "Marines" then
+        local myFac = Core.getPlayerFaction(Player)
+        local theirFac = Core.getPlayerFaction(plr)
+        -- Marine skips Marines; Pirate skips Pirates; also skips Allies
+        if myFac ~= "Neutral" and theirFac == myFac then
             return true
         end
         if Core.isBloxFruitsAlly(plr) then
@@ -2832,6 +2884,7 @@ local function getTarget(origin, bypassToggleCheck)
     local wantPlayers = (Env.bf_target_players == true)
     local wantNpcs    = (Env.bf_target_npcs == true)
     local wantBosses  = (Env.bf_target_bosses == true)
+    local maxRange    = 650
     local now = M.clock()
 
     -- 0. Manual / Switched Target Priority
@@ -2882,9 +2935,9 @@ local function getTarget(origin, bypassToggleCheck)
         end
     end
 
-    local cPart, cDist, cChar, cPlr, cKind = nil, math.huge, nil, nil, nil
+    -- Collect candidates within combat range first (zero raycasts during scan), then sort nearest-first and wallcheck ONLY top candidates!
+    local cands = {}
 
-    -- 1. Nearest Enemy Player (360° around character)
     if wantPlayers then
         for _, plr in ipairs(Players:GetPlayers()) do
             if plr ~= Player and plr.Parent and not Core.isTeammatePlayer(plr) then
@@ -2896,12 +2949,8 @@ local function getTarget(origin, bypassToggleCheck)
                         local part = Core.pickAimPart(char, entry)
                         if part and part.Parent then
                             local dist = (part.Position - myPos).Magnitude
-                            if dist < cDist and Core.passesWallcheck(visOrigin, part, char) then
-                                cPart = part
-                                cDist = dist
-                                cChar = char
-                                cPlr = plr
-                                cKind = "Player"
+                            if dist <= maxRange then
+                                cands[#cands + 1] = {part = part, dist = dist, char = char, plr = plr, kind = "Player"}
                             end
                         end
                     end
@@ -2910,7 +2959,6 @@ local function getTarget(origin, bypassToggleCheck)
         end
     end
 
-    -- 2. Nearest NPC (Regular Mob) / Boss / Sea Beast (360° around character)
     if wantNpcs or wantBosses then
         for _, folder in ipairs(Core.getBloxFruitsEnemyFolders()) do
             if folder and folder.Parent then
@@ -2923,12 +2971,8 @@ local function getTarget(origin, bypassToggleCheck)
                                 local part = Core.pickAimPart(npc, nil)
                                 if part and part.Parent then
                                     local dist = (part.Position - myPos).Magnitude
-                                    if dist < cDist and Core.passesWallcheck(visOrigin, part, npc) then
-                                        cPart = part
-                                        cDist = dist
-                                        cChar = npc
-                                        cPlr = nil
-                                        cKind = isBoss and "Boss" or "NPC"
+                                    if dist <= maxRange then
+                                        cands[#cands + 1] = {part = part, dist = dist, char = npc, plr = nil, kind = isBoss and "Boss" or "NPC"}
                                     end
                                 end
                             end
@@ -2939,13 +2983,28 @@ local function getTarget(origin, bypassToggleCheck)
         end
     end
 
-    return cPart, nil, cChar, cPlr, cKind, (cPart and cDist or nil)
+    if #cands == 0 then
+        return nil, nil, nil, nil, nil, nil
+    end
+    if #cands > 1 then
+        table.sort(cands, function(a, b) return a.dist < b.dist end)
+    end
+
+    local checkLimit = M.min(#cands, 6)
+    for i = 1, checkLimit do
+        local c = cands[i]
+        if Core.passesWallcheck(visOrigin, c.part, c.char) then
+            return c.part, nil, c.char, c.plr, c.kind, c.dist
+        end
+    end
+
+    return nil, nil, nil, nil, nil, nil
 end
 
 Env.__YUI_SILENT_GET_TARGET = getTarget
 
 ----------------------------------------------------------------
--- Blox Fruits Skill-Only Aimbot Hooks (NEVER Touches User Camera!)
+-- Blox Fruits Skill-Only Aimbot Hooks (Mobile-Crash-Free · Free Camera!)
 ----------------------------------------------------------------
 local LiveHookRefs = Env.__YUI_WT_LIVE_REFS
 if type(LiveHookRefs) ~= "table" then
@@ -2960,6 +3019,8 @@ LiveHookRefs.forwardUnit = Vector3.new(0, 0, -1)
 LiveHookRefs.camLook = Vector3.new(0, 0, -1)
 LiveHookRefs.targetPart = nil
 LiveHookRefs.targetChar = nil
+LiveHookRefs.targetPlr = nil
+LiveHookRefs.targetKind = "None"
 LiveHookRefs.targetDist = 9999
 LiveHookRefs.cam = nil
 LiveHookRefs.camPos = Vector3.zero
@@ -2967,41 +3028,27 @@ LiveHookRefs.localChar = nil
 LiveHookRefs.localHeadPos = Vector3.zero
 LiveHookRefs.localRootPos = Vector3.zero
 LiveHookRefs.localPosValid = false
-LiveHookRefs.localMouse = nil
 LiveHookRefs.bfToolRemotes = {}
 LiveHookRefs.bfGunRemotes = {}
 LiveHookRefs.bfRegisterHitRemote = nil
-LiveHookRefs.targetOnlyParams = nil
-LiveHookRefs.targetOnlyLastPart = nil
+LiveHookRefs.fallRemotes = {}
 LiveHookRefs.lastSkillCastT = -100
+LiveHookRefs.lastRemoteSkillT = -100
+LiveHookRefs.holdingSkillCount = 0
+LiveHookRefs.heldKeys = {}
 LiveHookRefs.skillLockedPart = nil
 LiveHookRefs.skillLockedChar = nil
 LiveHookRefs.skillDashSteers = 0
 LiveHookRefs.skillBtnHooked = setmetatable({}, {__mode = "k"})
-LiveHookRefs.overHub = false
-LiveHookRefs.textBoxFocused = false
-LiveHookRefs.purchaseOpen = false
-LiveHookRefs.scX = 0; LiveHookRefs.scY = 0
-LiveHookRefs.vpX = 0; LiveHookRefs.vpY = 0
-LiveHookRefs.mrX = 0; LiveHookRefs.mrY = 0
-LiveHookRefs.miX = 0; LiveHookRefs.miY = 0
 LiveHookRefs.lastBfScan = -100
-LiveHookRefs.lastPromptCheck = -100
+LiveHookRefs.lastTargetScan = -100
+LiveHookRefs.lastTool = nil
 Env.__YUI_WT_LIVE_REFS = LiveHookRefs
 Env.__YUI_WT_LIVE_REFS_V36 = LiveHookRefs
 
 local function updateSkillAimbotState(dt)
     local now = M.clock()
     local cam = workspace.CurrentCamera
-    local mouseLoc = UIS:GetMouseLocation()
-    local inset = Vector2.zero
-    pcall(function()
-        if GuiService then inset = GuiService:GetGuiInset() end
-    end)
-
-    if not LiveHookRefs.localMouse then
-        pcall(function() LiveHookRefs.localMouse = Player:GetMouse() end)
-    end
 
     LiveHookRefs.active = (Config.Active == true)
     LiveHookRefs.skillAimbot = (Env.bf_skill_aimbot == true)
@@ -3009,39 +3056,9 @@ local function updateSkillAimbotState(dt)
     LiveHookRefs.cam = cam
     LiveHookRefs.camPos = (cam and cam.CFrame.Position) or Vector3.zero
     LiveHookRefs.camLook = (cam and cam.CFrame.LookVector) or Vector3.new(0, 0, -1)
-    LiveHookRefs.mrX = mouseLoc.X
-    LiveHookRefs.mrY = mouseLoc.Y
-    LiveHookRefs.miX = mouseLoc.X - inset.X
-    LiveHookRefs.miY = mouseLoc.Y - inset.Y
-    LiveHookRefs.overHub = isPointOverHubWindow(mouseLoc.X, mouseLoc.Y)
-    LiveHookRefs.textBoxFocused = (UIS:GetFocusedTextBox() ~= nil)
 
-    if (now - (LiveHookRefs.lastPromptCheck or -100)) >= 0.45 then
-        LiveHookRefs.lastPromptCheck = now
-        local openNow = false
-        pcall(function()
-            if GuiService and GuiService.MenuIsOpen then openNow = true; return end
-            local cg = SafeService("CoreGui")
-            local pp = cg and (cg:FindFirstChild("PurchasePrompt") or cg:FindFirstChild("PurchasePromptApp"))
-            if pp then
-                if pp:IsA("ScreenGui") and not pp.Enabled then return end
-                for _, d in ipairs(pp:GetDescendants()) do
-                    if (d:IsA("TextButton") or d:IsA("ImageButton")) and d.Visible then
-                        local sz = d.AbsoluteSize
-                        if sz.X > 10 and sz.Y > 10 then openNow = true; return end
-                    end
-                end
-            end
-        end)
-        LiveHookRefs.purchaseOpen = openNow
-    end
-
-    if cam then
-        local vp = cam.ViewportSize
-        LiveHookRefs.vpX = vp.X * 0.5
-        LiveHookRefs.vpY = vp.Y * 0.5
-        LiveHookRefs.scX = vp.X * 0.5
-        LiveHookRefs.scY = vp.Y * 0.5
+    if LiveHookRefs.holdingSkillCount > 0 then
+        LiveHookRefs.lastSkillCastT = now
     end
 
     local myEntryNow = PlayerCache[Player]
@@ -3061,12 +3078,13 @@ local function updateSkillAimbotState(dt)
         LiveHookRefs.localPosValid = false
     end
 
-    -- Pre-cache Equipped & Backpack Blox Fruits Tool Remotes + Modules.Net Combat Remotes (instant on tool swap!)
+    -- Pre-cache Equipped & Backpack Blox Fruits Tool Remotes + Modules.Net Combat Remotes + Fall Remotes (strictly OUTSIDE __namecall!)
     local curEquippedTool = myCharNow and myCharNow:FindFirstChildOfClass("Tool") or nil
-    if curEquippedTool ~= LiveHookRefs.lastTool or (now - (LiveHookRefs.lastBfScan or -100)) >= 0.25 then
+    if curEquippedTool ~= LiveHookRefs.lastTool or (now - (LiveHookRefs.lastBfScan or -100)) >= 0.40 then
         LiveHookRefs.lastTool = curEquippedTool
         LiveHookRefs.lastBfScan = now
         local tMap = {}
+        local fMap = {}
         local function scanToolBox(box)
             if not box then return end
             for _, item in ipairs(box:GetChildren()) do
@@ -3077,7 +3095,6 @@ local function updateSkillAimbotState(dt)
                             if cLow == "leftclickremote" or cLow:find("leftclick", 1, true) then
                                 tMap[ch] = "leftclick"
                             else
-                                -- Capture EVERY skill/manual-target remote inside any Fighting Style, Fruit, Sword or Gun Tool!
                                 tMap[ch] = "skill"
                             end
                         end
@@ -3101,24 +3118,41 @@ local function updateSkillAimbotState(dt)
                         LiveHookRefs.bfRegisterHitRemote = ch
                     elseif nl:find("skill", 1, true) or nl:find("ability", 1, true) then
                         tMap[ch] = "skill"
+                    elseif nl:find("fall", 1, true) and (nl:find("dmg", 1, true) or nl:find("damage", 1, true) or nl:find("hurt", 1, true)) then
+                        fMap[ch] = true
                     end
                 end
             end
         end
+        local remDir = ReplicatedStorage:FindFirstChild("Remotes")
+        if remDir then
+            for _, ch in ipairs(remDir:GetChildren()) do
+                if ch:IsA("RemoteEvent") or ch:IsA("RemoteFunction") then
+                    local nl = ch.Name:lower()
+                    if nl:find("fall", 1, true) and (nl:find("dmg", 1, true) or nl:find("damage", 1, true) or nl:find("hurt", 1, true)) then
+                        fMap[ch] = true
+                    elseif nl:find("skill", 1, true) or nl:find("shoot", 1, true) then
+                        tMap[ch] = "skill"
+                    end
+                end
+            end
+        end
+
         LiveHookRefs.bfToolRemotes = tMap
         LiveHookRefs.bfGunRemotes = gMap
+        LiveHookRefs.fallRemotes = fMap
 
-        -- Bind Blox Fruits mobile Z/X/C/V/F skill buttons so manual-targeting dashes arm BEFORE frame 0!
+        -- Bind Blox Fruits mobile Z/X/C/V/F skill buttons (Press + Hold + Release!) so manual-targeting dashes NEVER expire!
         pcall(function()
             local pg = Player:FindFirstChildOfClass("PlayerGui")
             local mainGui = pg and pg:FindFirstChild("Main")
-            local skillsBox = mainGui and mainGui:FindFirstChild("Skills")
+            local skillsBox = mainGui and (mainGui:FindFirstChild("Skills") or mainGui:FindFirstChild("MobileSkills"))
             if skillsBox then
                 local hooked = LiveHookRefs.skillBtnHooked
                 for _, d in ipairs(skillsBox:GetDescendants()) do
-                    if (d:IsA("TextButton") or d:IsA("ImageButton")) and not hooked[d] then
+                    if (d:IsA("TextButton") or d:IsA("ImageButton") or (d:IsA("Frame") and (d.Name == "Z" or d.Name == "X" or d.Name == "C" or d.Name == "V" or d.Name == "F"))) and not hooked[d] then
                         hooked[d] = true
-                        local function armFromMobileBtn()
+                        local function armPress()
                             if Config.Active and Env.bf_skill_aimbot and LiveHookRefs.targetActive then
                                 LiveHookRefs.lastSkillCastT = M.clock()
                                 LiveHookRefs.skillLockedPart = LiveHookRefs.targetPart
@@ -3126,8 +3160,21 @@ local function updateSkillAimbotState(dt)
                                 if Core.faceRootTowardAim then Core.faceRootTowardAim() end
                             end
                         end
-                        Core.trackCombat(d.MouseButton1Down:Connect(armFromMobileBtn))
-                        Core.trackCombat(d.Activated:Connect(armFromMobileBtn))
+                        if d:IsA("GuiButton") then
+                            Core.trackCombat(d.MouseButton1Down:Connect(armPress))
+                            Core.trackCombat(d.MouseButton1Up:Connect(armPress))
+                            Core.trackCombat(d.Activated:Connect(armPress))
+                        end
+                        Core.trackCombat(d.InputBegan:Connect(function(inp)
+                            if inp.UserInputType == Enum.UserInputType.Touch or inp.UserInputType == Enum.UserInputType.MouseButton1 then
+                                armPress()
+                            end
+                        end))
+                        Core.trackCombat(d.InputEnded:Connect(function(inp)
+                            if inp.UserInputType == Enum.UserInputType.Touch or inp.UserInputType == Enum.UserInputType.MouseButton1 then
+                                armPress()
+                            end
+                        end))
                     end
                 end
             end
@@ -3136,9 +3183,16 @@ local function updateSkillAimbotState(dt)
 
     local ab = Runtime.Aimbot
     if Config.Active and Env.bf_skill_aimbot and cam then
-        local tPart, _, tChar, tPlr, tKind = getTarget(LiveHookRefs.localPosValid and LiveHookRefs.localRootPos or cam.CFrame.Position, false)
-        -- During an active manual-targeting skill cast (0.85s), keep the same target locked so dashes never snap mid-flight!
-        if (now - (LiveHookRefs.lastSkillCastT or -100)) <= 0.85
+        local tPart, tChar, tPlr, tKind = LiveHookRefs.targetPart, LiveHookRefs.targetChar, LiveHookRefs.targetPlr, LiveHookRefs.targetKind
+        local needRescan = (not (tPart and tPart.Parent and tChar and tChar.Parent)) or ((now - (LiveHookRefs.lastTargetScan or -100)) >= 0.065)
+        if needRescan then
+            LiveHookRefs.lastTargetScan = now
+            local np, _, nc, nplr, nk = getTarget(LiveHookRefs.localPosValid and LiveHookRefs.localRootPos or cam.CFrame.Position, false)
+            tPart, tChar, tPlr, tKind = np, nc, nplr, nk
+        end
+
+        -- Keep locked target sticky during active manual-targeting skill cast / hold (0.95s)
+        if (now - (LiveHookRefs.lastSkillCastT or -100)) <= 0.95
             and LiveHookRefs.skillLockedPart and LiveHookRefs.skillLockedPart.Parent
             and LiveHookRefs.skillLockedChar and LiveHookRefs.skillLockedChar.Parent then
             local sHum = LiveHookRefs.skillLockedChar:FindFirstChildOfClass("Humanoid")
@@ -3149,33 +3203,30 @@ local function updateSkillAimbotState(dt)
                 tKind = tPlr and "Player" or (Core.isBloxFruitsBossModel(tChar, sHum) and "Boss" or "NPC")
             end
         end
-        if tPart and tPart.Parent then
-            if not tPart.CanQuery then pcall(function() tPart.CanQuery = true end) end
-            if LiveHookRefs.targetOnlyLastPart ~= tPart then
-                LiveHookRefs.targetOnlyLastPart = tPart
-                local top = RaycastParams.new()
-                top.FilterType = Enum.RaycastFilterType.Include
-                top.FilterDescendantsInstances = {tPart}
-                top.IgnoreWater = true
-                top.RespectCanCollide = false
-                LiveHookRefs.targetOnlyParams = top
+
+        if tPart and tPart.Parent and tChar and tChar.Parent then
+            local tHum = tChar:FindFirstChildOfClass("Humanoid")
+            if tHum and tHum.Health <= 0 then
+                tPart = nil
             end
+        end
+
+        if tPart and tPart.Parent then
             local isNpcTgt = (tPlr == nil and tChar ~= nil)
             local sEntry = (tPlr and PlayerCache[tPlr]) or (isNpcTgt and Runtime.BloxFruits.npcCache[tChar]) or nil
             local sVel = getPartVelocity(tPart, sEntry)
-            if sVel.Magnitude > 200 then
-                -- Reject Flash Step / Soru / knockback velocity spikes so skills never overshoot or flip
+            if sVel.Magnitude > 180 then
                 sVel = Vector3.zero
             end
             local originRef = LiveHookRefs.localPosValid and LiveHookRefs.localRootPos or cam.CFrame.Position
             local distFromMe = (tPart.Position - originRef).Magnitude
             local leadVec = Vector3.zero
-            if Env.bf_skill_predict ~= false and sVel.Magnitude > 1.5 and distFromMe > 8 then
-                local pingSec = M.clamp((Telemetry and Telemetry.livePing or 0) * 0.00040, 0, 0.065)
-                local travelSec = M.clamp(distFromMe / 560, 0, 0.14)
-                leadVec = sVel * M.clamp(pingSec + travelSec, 0, 0.17)
-                if leadVec.Magnitude > 14 then
-                    leadVec = leadVec.Unit * 14
+            if Env.bf_skill_predict ~= false and sVel.Magnitude > 2.0 and distFromMe > 10 then
+                local pingSec = M.clamp((Telemetry and Telemetry.livePing or 0) * 0.00035, 0, 0.055)
+                local travelSec = M.clamp(distFromMe / 620, 0, 0.11)
+                leadVec = sVel * M.clamp(pingSec + travelSec, 0, 0.14)
+                if leadVec.Magnitude > 11 then
+                    leadVec = leadVec.Unit * 11
                 end
             end
             local predPos = tPart.Position + leadVec
@@ -3193,6 +3244,8 @@ local function updateSkillAimbotState(dt)
             LiveHookRefs.forwardUnit = fUnit
             LiveHookRefs.targetPart = tPart
             LiveHookRefs.targetChar = tChar
+            LiveHookRefs.targetPlr = tPlr
+            LiveHookRefs.targetKind = tKind or "Target"
             LiveHookRefs.targetDist = distFromMe
 
             local newName = (tPlr and ((tPlr.DisplayName ~= "" and tPlr.DisplayName) or tPlr.Name)) or (tChar and tChar.Name) or "Target"
@@ -3214,6 +3267,8 @@ local function updateSkillAimbotState(dt)
             LiveHookRefs.targetActive = false
             LiveHookRefs.targetPart = nil
             LiveHookRefs.targetChar = nil
+            LiveHookRefs.targetPlr = nil
+            LiveHookRefs.targetKind = "None"
             LiveHookRefs.targetDist = 9999
             ab.active = false
             ab.currentPlr = nil
@@ -3231,6 +3286,8 @@ local function updateSkillAimbotState(dt)
         LiveHookRefs.targetActive = false
         LiveHookRefs.targetPart = nil
         LiveHookRefs.targetChar = nil
+        LiveHookRefs.targetPlr = nil
+        LiveHookRefs.targetKind = "None"
         LiveHookRefs.targetDist = 9999
         ab.active = false
     end
@@ -3248,22 +3305,22 @@ function Core.faceRootTowardAim()
     local aimPt = refs.aimPos
     local hrpPos = hrp.Position
     local flatTarget = Vector3.new(aimPt.X, hrpPos.Y, aimPt.Z)
-    if (flatTarget - hrpPos).Magnitude > 1.0 then
+    if (flatTarget - hrpPos).Magnitude > 0.8 then
         pcall(function()
             hrp.CFrame = CFrame.lookAt(hrpPos, flatTarget)
         end)
     end
 end
 
--- Steers ONLY Blox Fruits manual-targeting skill physics (BodyVelocity / LinearVelocity / BodyGyro / AlignOrientation / dash impulse)
--- Straight toward the locked enemy — NEVER affects normal Q-dash or user Camera!
+-- Steers ONLY Blox Fruits manual-targeting skill dashes (Godhuman Z/C/X, Saber Z/X, Sanguine, CDK, Portal, etc.)
+-- Straight toward the locked enemy — NEVER moves Camera and NEVER interferes with normal walking or Q-dash!
 function Core.stepManualSkillDashLock()
     local refs = LiveHookRefs
     if not (Config.Active and Env.bf_skill_aimbot and refs.targetActive) then return end
     if Config.FlyEnabled then return end
     local now = M.clock()
     local sinceCast = now - (refs.lastSkillCastT or -100)
-    if sinceCast > 1.25 then return end
+    if sinceCast > 1.15 then return end
 
     local char = Player.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -3274,29 +3331,40 @@ function Core.stepManualSkillDashLock()
     local hrpPos = hrp.Position
     local toTgt = aimPt - hrpPos
     local dist = toTgt.Magnitude
-    -- Grab / barrage safety brake: stop steering within 4.5 studs so Godhuman Z/C grab lands cleanly!
-    if dist <= 4.5 then return end
+    if dist <= 1.8 then return end
     local dir = toTgt / dist
     local flatLookTarget = Vector3.new(aimPt.X, hrpPos.Y, aimPt.Z)
 
+    -- Keep HRP aimed at target during initial skill windup / launch (0.24s) so HRP.LookVector-based skills NEVER fire backwards!
+    if sinceCast <= 0.24 and (flatLookTarget - hrpPos).Magnitude > 0.8 then
+        pcall(function()
+            hrp.CFrame = CFrame.lookAt(hrpPos, flatLookTarget)
+        end)
+    end
+
     local steeredMover = false
     for _, ch in ipairs(hrp:GetChildren()) do
-        -- Never touch our own Fly physics instances
         if ch ~= CharPhysics.bodyVel and ch ~= CharPhysics.bodyGyro
             and ch ~= CharPhysics.flyLinVel and ch ~= CharPhysics.flyAlign then
             if ch:IsA("BodyVelocity") then
                 local v = ch.Velocity
                 local spd = v.Magnitude
-                if spd >= 28 then
-                    ch.Velocity = dir * spd
-                    steeredMover = true
+                if spd >= 24 then
+                    local goingBackward = (v / spd):Dot(dir) < 0.2
+                    if dist > 4.2 or goingBackward then
+                        ch.Velocity = dir * spd
+                        steeredMover = true
+                    end
                 end
             elseif ch:IsA("LinearVelocity") then
                 local v = ch.VectorVelocity
                 local spd = v.Magnitude
-                if spd >= 28 then
-                    ch.VectorVelocity = dir * spd
-                    steeredMover = true
+                if spd >= 24 then
+                    local goingBackward = (v / spd):Dot(dir) < 0.2
+                    if dist > 4.2 or goingBackward then
+                        ch.VectorVelocity = dir * spd
+                        steeredMover = true
+                    end
                 end
             elseif ch:IsA("BodyGyro") then
                 ch.CFrame = CFrame.lookAt(hrpPos, aimPt)
@@ -3306,7 +3374,7 @@ function Core.stepManualSkillDashLock()
                 steeredMover = true
             elseif ch:IsA("BodyPosition") then
                 local bp = ch.Position
-                if (bp - hrpPos).Magnitude > 4 and (bp - hrpPos):Dot(dir) < 0 then
+                if (bp - hrpPos).Magnitude > 3 and (bp - hrpPos):Dot(dir) < 0 then
                     ch.Position = aimPt
                     steeredMover = true
                 end
@@ -3316,20 +3384,19 @@ function Core.stepManualSkillDashLock()
 
     if steeredMover then
         refs.skillDashSteers += 1
-        if (flatLookTarget - hrpPos).Magnitude > 1.0 then
+        if (flatLookTarget - hrpPos).Magnitude > 0.8 then
             pcall(function()
                 hrp.CFrame = CFrame.lookAt(hrpPos, flatLookTarget)
             end)
         end
-    elseif sinceCast <= 0.45 then
-        -- Fallback for impulse-based dashes (no BodyVelocity): redirect backward/off-axis launch velocity straight at target!
+    elseif sinceCast <= 0.45 and dist > 4.0 then
         local curVel = hrp.AssemblyLinearVelocity
         local horizVel = Vector3.new(curVel.X, 0, curVel.Z)
         local spd = curVel.Magnitude
-        if horizVel.Magnitude >= 55 and (curVel / spd):Dot(dir) < 0.55 then
+        if horizVel.Magnitude >= 52 and (curVel / spd):Dot(dir) < 0.45 then
             pcall(function()
                 hrp.AssemblyLinearVelocity = dir * spd
-                if (flatLookTarget - hrpPos).Magnitude > 1.0 then
+                if (flatLookTarget - hrpPos).Magnitude > 0.8 then
                     hrp.CFrame = CFrame.lookAt(hrpPos, flatLookTarget)
                 end
             end)
@@ -3345,8 +3412,8 @@ local function startSkillTrackingLoops()
         if not hrp then return end
         Core.trackCombat(hrp.ChildAdded:Connect(function(ch)
             if not (Config.Active and Env.bf_skill_aimbot and LiveHookRefs.targetActive) or Config.FlyEnabled then return end
-            if (M.clock() - (LiveHookRefs.lastSkillCastT or -100)) > 1.25 then return end
-            if ch:IsA("BodyVelocity") or ch:IsA("LinearVelocity") or ch:IsA("BodyGyro") or ch:IsA("AlignOrientation") then
+            if (M.clock() - (LiveHookRefs.lastSkillCastT or -100)) > 1.15 then return end
+            if ch:IsA("BodyVelocity") or ch:IsA("LinearVelocity") or ch:IsA("BodyGyro") or ch:IsA("AlignOrientation") or ch:IsA("BodyPosition") then
                 Core.stepManualSkillDashLock()
                 task.defer(Core.stepManualSkillDashLock)
             end
@@ -3355,16 +3422,35 @@ local function startSkillTrackingLoops()
     bindDashWatcher(Player.Character)
     Core.trackCombat(Player.CharacterAdded:Connect(bindDashWatcher))
 
-    -- Arm manual-targeting skill window on PC Z/X/C/V/F press BEFORE frame 0!
+    local function isSkillKey(kc)
+        return kc == Enum.KeyCode.Z or kc == Enum.KeyCode.X or kc == Enum.KeyCode.C or kc == Enum.KeyCode.V or kc == Enum.KeyCode.F
+    end
+
+    -- Arm on BOTH Press (InputBegan) AND Release (InputEnded) so charged/hold skills (Godhuman Z/C, Saber X/Z) NEVER lose lock!
     Core.trackCombat(UIS.InputBegan:Connect(function(input, gp)
         if gp or not (Config.Active and Env.bf_skill_aimbot and LiveHookRefs.targetActive) then return end
         if UIS:GetFocusedTextBox() ~= nil then return end
         local kc = input.KeyCode
-        if kc == Enum.KeyCode.Z or kc == Enum.KeyCode.X or kc == Enum.KeyCode.C or kc == Enum.KeyCode.V or kc == Enum.KeyCode.F then
+        if isSkillKey(kc) then
+            if not LiveHookRefs.heldKeys[kc] then
+                LiveHookRefs.heldKeys[kc] = true
+                LiveHookRefs.holdingSkillCount += 1
+            end
             LiveHookRefs.lastSkillCastT = M.clock()
             LiveHookRefs.skillLockedPart = LiveHookRefs.targetPart
             LiveHookRefs.skillLockedChar = LiveHookRefs.targetChar
             Core.faceRootTowardAim()
+        end
+    end))
+    Core.trackCombat(UIS.InputEnded:Connect(function(input)
+        local kc = input.KeyCode
+        if LiveHookRefs.heldKeys[kc] then
+            LiveHookRefs.heldKeys[kc] = nil
+            LiveHookRefs.holdingSkillCount = M.max(0, LiveHookRefs.holdingSkillCount - 1)
+            if Config.Active and Env.bf_skill_aimbot and LiveHookRefs.targetActive then
+                LiveHookRefs.lastSkillCastT = M.clock()
+                Core.faceRootTowardAim()
+            end
         end
     end))
 
@@ -3421,15 +3507,16 @@ end
 
 local function setupBloxFruitsSkillHooks()
     Env.__YUI_WT_LIVE_REFS_V36 = LiveHookRefs
+    Env.__YUI_WT_IDX_HANDLER_V36 = nil
 
-    -- Backwards-Proof CFrame Redirector:
-    --   • Origin/Character CFrame (within 14 studs of player): stays at cfPos and faces FORWARD toward aimPt.
-    --   • Target/Mouse.Hit CFrame: moves to aimPt AND faces strictly FORWARD along unitD.
-    local function rewriteSkillCFramePure(cf, origPos, aimPt, unitD)
+    -- Melee-Safe, Backwards-Proof CFrame Redirector:
+    --   • Only treats a CFrame as character origin if within 3.5 studs of localRootPos (NEVER confuses close-range targets!).
+    --   • Target/Mouse.Hit CFrames ALWAYS move to aimPt AND look strictly FORWARD along unitD!
+    local function rewriteSkillCFramePure(cf, rootPos, aimPt, unitD)
         local cfPos = cf.Position
-        if (cfPos - origPos).Magnitude <= 14 then
+        if (cfPos - rootPos).Magnitude <= 3.5 then
             local d = aimPt - cfPos
-            if d.Magnitude > 0.5 then
+            if d.Magnitude > 0.4 then
                 return CFrame.lookAt(cfPos, aimPt)
             end
             return CFrame.lookAt(cfPos, cfPos + unitD)
@@ -3437,26 +3524,26 @@ local function setupBloxFruitsSkillHooks()
         return CFrame.lookAt(aimPt, aimPt + unitD)
     end
 
-    -- Backwards-Proof Vector3 Redirector (ZERO Sea-2 Factory origin flips!):
-    --   • Pure unit direction vector (|v| in 0.92..1.08): returns unitD.
-    --   • Start/origin position when multiple spatial args exist (within 14 studs of player): preserves origin.
-    --   • ANY other Vector3 (|v| > 1.5): ALWAYS returns exact 3D world position aimPt.
-    local function rewriteSkillVec3Pure(v, origPos, aimPt, unitD, hasOtherSpatialArg)
+    -- Melee-Safe, Backwards-Proof Vector3 Redirector:
+    --   • Pure unit direction vector (|v| in 0.92..1.08): strictly returns unitD.
+    --   • Only preserves character torso origin if multiple spatial args exist AND |v - rootPos| <= 3.5 (NEVER mutates rootPos!).
+    --   • ANY other world Vector3 (|v| > 1.5): strictly returns exact aimPt!
+    local function rewriteSkillVec3Pure(v, rootPos, aimPt, unitD, hasOtherSpatialArg)
         local vm = v.Magnitude
-        if vm <= 0.01 then return v, false, nil end
+        if vm <= 0.01 then return v, false end
         if vm >= 0.92 and vm <= 1.08 then
-            return unitD, true, nil
+            return unitD, true
         end
-        if hasOtherSpatialArg and (v - origPos).Magnitude <= 14 then
-            return v, false, v
+        if hasOtherSpatialArg and (v - rootPos).Magnitude <= 3.5 then
+            return v, false
         end
         if vm > 1.5 then
-            return aimPt, true, nil
+            return aimPt, true
         end
-        return v, false, nil
+        return v, false
     end
 
-    local function rewriteSkillTablePure(tbl, origPos, aimPt, unitD, depth)
+    local function rewriteSkillTablePure(tbl, rootPos, aimPt, unitD, depth)
         if type(tbl) ~= "table" or depth > 1 then return tbl, false end
         local clone, changed = nil, false
         local function ensureClone()
@@ -3479,7 +3566,7 @@ local function setupBloxFruitsSkillHooks()
             if not skipKey then
                 local tv = typeof(v)
                 if tv == "Vector3" then
-                    local rep, ch = rewriteSkillVec3Pure(v, origPos, aimPt, unitD, hasOther)
+                    local rep, ch = rewriteSkillVec3Pure(v, rootPos, aimPt, unitD, hasOther)
                     if ch then
                         ensureClone()
                         clone[k] = rep
@@ -3487,7 +3574,7 @@ local function setupBloxFruitsSkillHooks()
                     end
                 elseif tv == "CFrame" then
                     ensureClone()
-                    clone[k] = rewriteSkillCFramePure(v, origPos, aimPt, unitD)
+                    clone[k] = rewriteSkillCFramePure(v, rootPos, aimPt, unitD)
                     changed = true
                 end
             end
@@ -3495,286 +3582,162 @@ local function setupBloxFruitsSkillHooks()
         return changed and clone or tbl, changed
     end
 
-    -- 100% Pure-Lua __namecall handler (ONLY redirects skills/M1/guns — NEVER touches user camera!)
+    -- Ultra-Lean, Mobile-Crash-Free __namecall Handler:
+    --   • ONLY intercepts pre-cached Blox Fruits combat remotes on FireServer / InvokeServer!
+    --   • ZERO game.__index hook, ZERO raycast/camera metamethod hooks, ZERO per-call closures, ZERO re-entrancy!
     Env.__YUI_WT_NC_HANDLER_V36 = function(oldNc, self, method, ...)
         local refs = Env.__YUI_WT_LIVE_REFS_V36
-        if not refs or not refs.active or refs.purchaseOpen then
-            if setnamecallmethod then setnamecallmethod(method) end
+        if not refs or not refs.active then
             return oldNc(self, ...)
         end
 
-        if method == "FireServer" or method == "InvokeServer" then
-            local nArgs = select("#", ...)
-            local args = (nArgs > 0 and nArgs <= 12) and {...} or nil
-            local modified = false
-            local blockCall = false
+        if refs.noFallDamage and refs.fallRemotes[self] then
+            return nil
+        end
 
-            pcall(function()
-                local rName = getSafeInstName(self)
-                local rl = rName and rName:lower() or ""
-
-                if refs.noFallDamage and rl ~= "" then
-                    if rl:find("fall", 1, true) and (rl:find("dmg", 1, true) or rl:find("damage", 1, true) or rl:find("hurt", 1, true)) then
-                        blockCall = true
-                        return
-                    end
-                end
-
-                if not (args and refs.skillAimbot and refs.targetActive) then
-                    return
-                end
-
-                local bfToolKind = refs.bfToolRemotes and refs.bfToolRemotes[self] or nil
-                local bfIsGun = refs.bfGunRemotes and refs.bfGunRemotes[self] == true
-                local bfIsRegHit = refs.bfRegisterHitRemote ~= nil and rawequal(self, refs.bfRegisterHitRemote)
-
-                if bfToolKind then
-                    local aimPt = refs.aimPos
-                    local origPos = refs.localPosValid and refs.localRootPos or refs.camPos
-                    local unitD = refs.forwardUnit
-                    local delta = aimPt - origPos
-                    if delta.Magnitude > 0.25 then
-                        unitD = delta.Unit
-                    end
-
-                    if bfToolKind == "skill" then
-                        refs.lastSkillCastT = M.clock()
-                        refs.skillLockedPart = refs.targetPart
-                        refs.skillLockedChar = refs.targetChar
-                    end
-
-                    if bfToolKind == "leftclick" then
-                        -- Blox Fruits Fruit/Weapon M1 LeftClickRemote(unitDirVec, combo)
-                        for i = 1, M.min(nArgs, 3) do
-                            local v = args[i]
-                            local tv = typeof(v)
-                            if tv == "Vector3" then
-                                local vm = v.Magnitude
-                                if vm > 0.01 then
-                                    args[i] = (vm <= 1.5) and unitD or aimPt
-                                    Runtime.BloxFruits.m1Redirs += 1
-                                    modified = true
-                                    break
-                                end
-                            elseif tv == "CFrame" then
-                                args[i] = rewriteSkillCFramePure(v, origPos, aimPt, unitD)
-                                Runtime.BloxFruits.m1Redirs += 1
-                                modified = true
-                                break
-                            end
-                        end
-                    else
-                        -- Blox Fruits Tool Skill RemoteEvent / RemoteFunction (Godhuman, Portal, CDK, Fruits, Swords, Fighting Styles)
-                        local spatialCnt = 0
-                        local maxCheck = M.min(nArgs, 5)
-                        for i = 1, maxCheck do
-                            local tv = typeof(args[i])
-                            if tv == "Vector3" or tv == "CFrame" then spatialCnt += 1 end
-                        end
-                        local hasOther = (spatialCnt > 1)
-                        local skillChanged = false
-                        for i = 1, maxCheck do
-                            local v = args[i]
-                            local tv = typeof(v)
-                            if tv == "Vector3" then
-                                local rep, ch, newOrig = rewriteSkillVec3Pure(v, origPos, aimPt, unitD, hasOther)
-                                if newOrig then
-                                    origPos = newOrig
-                                    local nd = aimPt - origPos
-                                    if nd.Magnitude > 0.25 then unitD = nd.Unit end
-                                elseif ch then
-                                    args[i] = rep
-                                    skillChanged = true
-                                end
-                            elseif tv == "CFrame" then
-                                args[i] = rewriteSkillCFramePure(v, origPos, aimPt, unitD)
-                                skillChanged = true
-                            elseif tv == "table" then
-                                local rep, ch = rewriteSkillTablePure(v, origPos, aimPt, unitD, 0)
-                                if ch then
-                                    args[i] = rep
-                                    skillChanged = true
-                                end
-                            end
-                        end
-                        if skillChanged then
-                            Runtime.BloxFruits.skillRedirs += 1
-                            modified = true
-                        end
-                    end
-                elseif bfIsGun then
-                    local aimPt = refs.aimPos
-                    local tPart = refs.targetPart
-                    local origPos = refs.localPosValid and refs.localRootPos or refs.camPos
-                    local unitD = refs.forwardUnit
-                    local gunChanged = false
-                    for i = 1, M.min(nArgs, 4) do
-                        local v = args[i]
-                        local tv = typeof(v)
-                        if tv == "Vector3" then
-                            local rep, ch = rewriteSkillVec3Pure(v, origPos, aimPt, unitD, false)
-                            if ch then
-                                args[i] = rep
-                                gunChanged = true
-                            end
-                        elseif tv == "CFrame" then
-                            args[i] = rewriteSkillCFramePure(v, origPos, aimPt, unitD)
-                            gunChanged = true
-                        elseif tv == "table" and tPart and tPart.Parent then
-                            args[i] = {tPart}
-                            gunChanged = true
-                        end
-                    end
-                    if gunChanged then
-                        Runtime.BloxFruits.gunRedirs += 1
-                        modified = true
-                    end
-                elseif bfIsRegHit and nArgs >= 2 then
-                    local tPart = refs.targetPart
-                    local tChar = refs.targetChar
-                    if tPart and tPart.Parent and tChar and tChar.Parent and (refs.targetDist or 9999) <= 95 then
-                        args[1] = tPart
-                        if type(args[2]) == "table" then
-                            local newList = {}
-                            local already = false
-                            for idx, item in ipairs(args[2]) do
-                                newList[idx] = item
-                                if type(item) == "table" and item[1] == tChar then
-                                    already = true
-                                end
-                            end
-                            if not already then
-                                newList[#newList + 1] = {tChar, tPart}
-                            end
-                            args[2] = newList
-                        end
-                        Runtime.BloxFruits.hitRedirs += 1
-                        modified = true
-                    end
-                end
-            end)
-
-            if blockCall then return nil end
-            if setnamecallmethod then setnamecallmethod(method) end
-            if modified and args then
-                return oldNc(self, table.unpack(args, 1, nArgs))
-            end
+        if not (refs.skillAimbot and refs.targetActive) then
             return oldNc(self, ...)
-        elseif method == "Raycast" and refs.skillAimbot and refs.targetActive and not refs.overHub and not refs.textBoxFocused and rawequal(self, workspace) then
-            local origin, direction, params = ...
-            if typeof(origin) == "Vector3" and typeof(direction) == "Vector3" then
-                local dMag = direction.Magnitude
-                -- Redirect long skill/mouse aim rays (>= 45 studs) directly onto targetPart via Include-only RaycastParams!
-                -- Completely prevents rays from ever hitting ground slopes or Godhuman Z's own VFX sphere behind the player!
-                if dMag >= 45 then
-                    local nearCam = (origin - refs.camPos).Magnitude <= 35
-                    local nearChar = refs.localPosValid and ((origin - refs.localHeadPos).Magnitude <= 35 or (origin - refs.localRootPos).Magnitude <= 35)
-                    if nearCam or nearChar then
-                        local aimPt = refs.aimPos
-                        local fUnit = refs.forwardUnit
-                        local top = refs.targetOnlyParams
-                        if top and refs.targetPart and refs.targetPart.Parent then
-                            local probeOrigin = aimPt - fUnit * 3
-                            Runtime.BloxFruits.rayRedirs += 1
-                            if setnamecallmethod then setnamecallmethod(method) end
-                            local hitRes = oldNc(self, probeOrigin, fUnit * 6, top)
-                            if hitRes then
-                                return hitRes
-                            end
+        end
+
+        local bfToolKind = refs.bfToolRemotes[self]
+        local bfIsGun = refs.bfGunRemotes[self]
+        local bfIsRegHit = (refs.bfRegisterHitRemote ~= nil and rawequal(self, refs.bfRegisterHitRemote))
+        if not (bfToolKind or bfIsGun or bfIsRegHit) then
+            return oldNc(self, ...)
+        end
+
+        local nArgs = select("#", ...)
+        if nArgs <= 0 or nArgs > 12 then
+            return oldNc(self, ...)
+        end
+
+        local args = {...}
+        local modified = false
+        local aimPt = refs.aimPos
+        local rootPos = refs.localPosValid and refs.localRootPos or refs.camPos
+        local delta = aimPt - rootPos
+        local unitD = (delta.Magnitude > 0.25) and delta.Unit or refs.forwardUnit
+
+        if bfToolKind then
+            if bfToolKind == "skill" then
+                local tNow = M.clock()
+                refs.lastSkillCastT = tNow
+                refs.lastRemoteSkillT = tNow
+                refs.skillLockedPart = refs.targetPart
+                refs.skillLockedChar = refs.targetChar
+            end
+
+            if bfToolKind == "leftclick" then
+                for i = 1, M.min(nArgs, 3) do
+                    local v = args[i]
+                    local tv = typeof(v)
+                    if tv == "Vector3" then
+                        local vm = v.Magnitude
+                        if vm > 0.01 then
+                            args[i] = (vm <= 1.5) and unitD or aimPt
+                            Runtime.BloxFruits.m1Redirs += 1
+                            modified = true
+                            break
                         end
-                        local toTgt = aimPt - origin
-                        local tMag = toTgt.Magnitude
-                        if tMag > 0.5 and toTgt:Dot(fUnit) > 0 then
-                            local newDir = (toTgt / tMag) * M.max(dMag, tMag + 25)
-                            Runtime.BloxFruits.rayRedirs += 1
-                            if setnamecallmethod then setnamecallmethod(method) end
-                            return oldNc(self, origin, newDir, params)
+                    elseif tv == "CFrame" then
+                        args[i] = rewriteSkillCFramePure(v, rootPos, aimPt, unitD)
+                        Runtime.BloxFruits.m1Redirs += 1
+                        modified = true
+                        break
+                    end
+                end
+            else
+                local spatialCnt = 0
+                local maxCheck = M.min(nArgs, 6)
+                for i = 1, maxCheck do
+                    local tv = typeof(args[i])
+                    if tv == "Vector3" or tv == "CFrame" then spatialCnt += 1 end
+                end
+                local hasOther = (spatialCnt > 1)
+                local skillChanged = false
+                for i = 1, maxCheck do
+                    local v = args[i]
+                    local tv = typeof(v)
+                    if tv == "Vector3" then
+                        local rep, ch = rewriteSkillVec3Pure(v, rootPos, aimPt, unitD, hasOther)
+                        if ch then
+                            args[i] = rep
+                            skillChanged = true
+                        end
+                    elseif tv == "CFrame" then
+                        args[i] = rewriteSkillCFramePure(v, rootPos, aimPt, unitD)
+                        skillChanged = true
+                    elseif tv == "table" then
+                        local rep, ch = rewriteSkillTablePure(v, rootPos, aimPt, unitD, 0)
+                        if ch then
+                            args[i] = rep
+                            skillChanged = true
                         end
                     end
+                end
+                if skillChanged then
+                    Runtime.BloxFruits.skillRedirs += 1
+                    modified = true
                 end
             end
-        elseif (method == "FindPartOnRay" or method == "FindPartOnRayWithIgnoreList" or method == "FindPartOnRayWithWhitelist")
-            and refs.skillAimbot and refs.targetActive and not refs.overHub and not refs.textBoxFocused and rawequal(self, workspace) then
-            local ray = ...
-            if typeof(ray) == "Ray" then
-                local origin = ray.Origin
-                local direction = ray.Direction
-                local dMag = direction.Magnitude
-                if dMag >= 45 then
-                    local nearCam = (origin - refs.camPos).Magnitude <= 35
-                    local nearChar = refs.localPosValid and ((origin - refs.localHeadPos).Magnitude <= 35 or (origin - refs.localRootPos).Magnitude <= 35)
-                    if nearCam or nearChar then
-                        local tPart = refs.targetPart
-                        if tPart and tPart.Parent then
-                            -- Return exact enemy part & position directly so legacy mouse rays NEVER hit grass/VFX behind player!
-                            Runtime.BloxFruits.rayRedirs += 1
-                            return tPart, refs.aimPos, -refs.forwardUnit, Enum.Material.Plastic
-                        end
+        elseif bfIsGun then
+            local tPart = refs.targetPart
+            local gunChanged = false
+            for i = 1, M.min(nArgs, 4) do
+                local v = args[i]
+                local tv = typeof(v)
+                if tv == "Vector3" then
+                    local rep, ch = rewriteSkillVec3Pure(v, rootPos, aimPt, unitD, false)
+                    if ch then
+                        args[i] = rep
+                        gunChanged = true
                     end
+                elseif tv == "CFrame" then
+                    args[i] = rewriteSkillCFramePure(v, rootPos, aimPt, unitD)
+                    gunChanged = true
+                elseif tv == "table" and tPart and tPart.Parent then
+                    args[i] = {tPart}
+                    gunChanged = true
                 end
             end
-        elseif (method == "ViewportPointToRay" or method == "ScreenPointToRay")
-            and refs.skillAimbot and refs.targetActive and not refs.overHub and not refs.textBoxFocused
-            and refs.cam and rawequal(self, refs.cam) then
-            local x, y = ...
-            if type(x) == "number" and type(y) == "number" then
-                local dx1, dy1 = x - refs.vpX, y - refs.vpY
-                local dx2, dy2 = x - refs.mrX, y - refs.mrY
-                local dx3, dy3 = x - refs.miX, y - refs.miY
-                if (dx1 * dx1 + dy1 * dy1) <= 40000 or (dx2 * dx2 + dy2 * dy2) <= 40000 or (dx3 * dx3 + dy3 * dy3) <= 40000 then
-                    local fUnit = refs.forwardUnit
-                    local camToAim = refs.aimPos - refs.camPos
-                    -- If enemy is squeezed between camera and player, emit forward ray from player root so skills NEVER fire backwards!
-                    if camToAim.Magnitude > 1.5 and camToAim:Dot(fUnit) > 0 then
-                        return Ray.new(refs.camPos, camToAim.Unit)
-                    elseif refs.localPosValid then
-                        return Ray.new(refs.localRootPos, fUnit)
+            if gunChanged then
+                Runtime.BloxFruits.gunRedirs += 1
+                modified = true
+            end
+        elseif bfIsRegHit and nArgs >= 2 then
+            local tPart = refs.targetPart
+            local tChar = refs.targetChar
+            if tPart and tPart.Parent and tChar and tChar.Parent and (refs.targetDist or 9999) <= 95 then
+                args[1] = tPart
+                if type(args[2]) == "table" then
+                    local newList = {}
+                    local already = false
+                    for idx, item in ipairs(args[2]) do
+                        newList[idx] = item
+                        if type(item) == "table" and item[1] == tChar then
+                            already = true
+                        end
                     end
+                    if not already then
+                        newList[#newList + 1] = {tChar, tPart}
+                    end
+                    args[2] = newList
                 end
+                Runtime.BloxFruits.hitRedirs += 1
+                modified = true
             end
         end
 
         if setnamecallmethod then setnamecallmethod(method) end
-        return oldNc(self, ...)
-    end
-
-    Env.__YUI_WT_IDX_HANDLER_V36 = function(oldIdx, self, k)
-        local refs = Env.__YUI_WT_LIVE_REFS_V36
-        if refs and refs.active and refs.skillAimbot and refs.targetActive
-            and not refs.overHub and not refs.textBoxFocused and not refs.purchaseOpen
-            and refs.localMouse and rawequal(self, refs.localMouse) then
-            if k == "Target" then
-                if refs.targetPart and refs.targetPart.Parent then
-                    return refs.targetPart
-                end
-                return oldIdx(self, k)
-            end
-            local aimPt = refs.aimPos
-            local fUnit = refs.forwardUnit
-            if k == "Hit" then
-                return CFrame.lookAt(aimPt, aimPt + fUnit)
-            end
-            local camToAim = aimPt - refs.camPos
-            if k == "Origin" then
-                if camToAim.Magnitude > 1.5 and camToAim:Dot(fUnit) > 0 then
-                    return CFrame.lookAt(refs.camPos, aimPt)
-                end
-                local orig = refs.localPosValid and refs.localRootPos or refs.camPos
-                return CFrame.lookAt(orig, orig + fUnit)
-            else
-                if camToAim.Magnitude > 1.5 and camToAim:Dot(fUnit) > 0 then
-                    return Ray.new(refs.camPos, camToAim.Unit)
-                end
-                local orig = refs.localPosValid and refs.localRootPos or refs.camPos
-                return Ray.new(orig, fUnit)
-            end
+        if modified then
+            return oldNc(self, table.unpack(args, 1, nArgs))
         end
-        return oldIdx(self, k)
+        return oldNc(self, ...)
     end
 
     if Env.__YUI_WT_MM_V36_HOOKED then
         Runtime.BloxFruits.hooked = true
-        Runtime.HookStatus = "Blox Fruits Nearest Skill Aimbot Active (Manual Skills + Dash Lock · Free Cam)"
+        Runtime.HookStatus = "Mobile-Safe Nearest Skill Aimbot Active (No Crash · Free Cam)"
         return true
     end
 
@@ -3784,10 +3747,7 @@ local function setupBloxFruitsSkillHooks()
             return oldNc(self, ...)
         end
         local method = getnamecallmethod()
-        if method ~= "InvokeServer" and method ~= "FireServer"
-            and method ~= "Raycast"
-            and method ~= "FindPartOnRay" and method ~= "FindPartOnRayWithIgnoreList" and method ~= "FindPartOnRayWithWhitelist"
-            and method ~= "ViewportPointToRay" and method ~= "ScreenPointToRay" then
+        if method ~= "FireServer" and method ~= "InvokeServer" then
             return oldNc(self, ...)
         end
         local h = Env.__YUI_WT_NC_HANDLER_V36
@@ -3797,32 +3757,23 @@ local function setupBloxFruitsSkillHooks()
         return oldNc(self, ...)
     end)
 
-    local oldIdx
-    oldIdx = safeHookMetamethod(game, "__index", function(self, k)
-        if checkcaller() or (k ~= "Hit" and k ~= "UnitRay" and k ~= "Origin" and k ~= "Target") then
-            return oldIdx(self, k)
-        end
-        local h = Env.__YUI_WT_IDX_HANDLER_V36
-        if h then
-            return h(oldIdx, self, k)
-        end
-        return oldIdx(self, k)
-    end)
-
-    if oldNc or oldIdx then
+    if oldNc then
         Env.__YUI_WT_MM_V36_HOOKED = true
         Runtime.BloxFruits.hooked = true
-        Runtime.HookStatus = "Blox Fruits Nearest Skill Aimbot Active (Manual Skills + Dash Lock · Free Cam)"
+        Runtime.HookStatus = "Mobile-Safe Nearest Skill Aimbot Active (No Crash · Free Cam)"
         return true
     end
-    Runtime.HookStatus = "Executor missing hookmetamethod (Limited skill hook)"
+    Runtime.HookStatus = "Executor missing hookmetamethod (Dash Lock Active)"
     return false
 end
 
 ----------------------------------------------------------------
--- Video-Style Player ESP (Billboard-Only Dirty-Checked Zero-Lag)
+-- Blox Fruits Native-Style Player ESP (Pirate=Red · Marine=Blue · Level · Inf Range)
 ----------------------------------------------------------------
 local ESPModule = {}
+local ESP_COLOR_PIRATE  = Color3.fromRGB(255, 68, 68)
+local ESP_COLOR_MARINE  = Color3.fromRGB(68, 170, 255)
+local ESP_COLOR_NEUTRAL = Color3.fromRGB(255, 255, 255)
 
 function ESPModule.ensureGui()
     if Runtime.ESP.Gui and Runtime.ESP.Gui.Parent then
@@ -3858,31 +3809,50 @@ function ESPModule.getOrCreateEntry(plr)
     bb.Name = Core.randomGuidName()
     bb.AlwaysOnTop = true
     bb.MaxDistance = math.huge
-    bb.Size = UDim2.fromOffset(320, 26)
-    bb.StudsOffset = Vector3.new(0, 2.5, 0)
+    bb.Size = UDim2.fromOffset(280, 40)
+    bb.StudsOffset = Vector3.new(0, 3.0, 0)
     bb.ResetOnSpawn = false
     bb.Enabled = false
     bb.Parent = espGui
 
-    local lbl = Instance.new("TextLabel")
-    lbl.Name = Core.randomGuidName()
-    lbl.Size = UDim2.new(1, 0, 1, 0)
-    lbl.BackgroundTransparency = 1
-    lbl.Font = Enum.Font.SourceSansSemibold
-    lbl.TextSize = 18
-    lbl.TextColor3 = Color3.fromRGB(255, 255, 255)
-    lbl.TextStrokeTransparency = 0
-    lbl.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
-    lbl.TextWrapped = false
-    lbl.Text = ""
-    lbl.Parent = bb
+    local nameLbl = Instance.new("TextLabel")
+    nameLbl.Name = Core.randomGuidName()
+    nameLbl.Size = UDim2.new(1, 0, 0, 21)
+    nameLbl.Position = UDim2.fromOffset(0, 0)
+    nameLbl.BackgroundTransparency = 1
+    nameLbl.Font = Enum.Font.GothamBold
+    nameLbl.TextSize = 15
+    nameLbl.TextColor3 = ESP_COLOR_NEUTRAL
+    nameLbl.TextStrokeTransparency = 0
+    nameLbl.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+    nameLbl.TextWrapped = false
+    nameLbl.Text = ""
+    nameLbl.Parent = bb
+
+    local infoLbl = Instance.new("TextLabel")
+    infoLbl.Name = Core.randomGuidName()
+    infoLbl.Size = UDim2.new(1, 0, 0, 17)
+    infoLbl.Position = UDim2.fromOffset(0, 21)
+    infoLbl.BackgroundTransparency = 1
+    infoLbl.Font = Enum.Font.SourceSansSemibold
+    infoLbl.TextSize = 14
+    infoLbl.TextColor3 = Color3.fromRGB(238, 240, 248)
+    infoLbl.TextStrokeTransparency = 0
+    infoLbl.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+    infoLbl.TextWrapped = false
+    infoLbl.Text = ""
+    infoLbl.Parent = bb
 
     entry = {
         billboard   = bb,
-        label       = lbl,
+        nameLbl     = nameLbl,
+        infoLbl     = infoLbl,
         streamAtt   = nil,
         lastName    = nil,
+        lastLevel   = nil,
+        lastFaction = nil,
         lastHp      = nil,
+        lastMaxHp   = nil,
         lastStuds   = nil,
         lastAdornee = nil,
         lastEnabled = false,
@@ -3912,7 +3882,7 @@ function ESPModule.start()
         end
 
         espAcc += (dt or 0.016)
-        local stepInterval = ((Config.ScriptZeroLag or Config.AIPerfMode) and 0.10 or 0.06) * (Perf.aiThrottleMult or 1.0)
+        local stepInterval = ((Config.ScriptZeroLag or Config.AIPerfMode) and 0.10 or 0.07) * (Perf.aiThrottleMult or 1.0)
         if espAcc < stepInterval then return end
         espAcc = 0
 
@@ -3956,15 +3926,35 @@ function ESPModule.start()
 
                     if adornee and worldPos then
                         local hp = hum and M.floor(hum.Health + 0.5) or (entry.lastHp or 100)
+                        local maxHp = hum and M.floor(hum.MaxHealth + 0.5) or (entry.lastMaxHp or 100)
                         local studs = refOrigin and M.floor((worldPos - refOrigin).Magnitude + 0.5) or 0
-                        local plrName = plr.Name
+                        local plrName = (plr.DisplayName ~= "" and plr.DisplayName) or plr.Name
+                        local faction = Core.getPlayerFaction(plr)
+                        local levelVal = Core.getPlayerLevel(plr)
+                        local lvlStr = (levelVal ~= nil) and tostring(levelVal) or "?"
 
-                        if entry.lastHp ~= hp or entry.lastStuds ~= studs or entry.lastName ~= plrName then
+                        if entry.lastName ~= plrName or entry.lastLevel ~= lvlStr or entry.lastFaction ~= faction then
                             entry.lastName = plrName
-                            entry.lastHp = hp
-                            entry.lastStuds = studs
-                            entry.label.Text = M.fmtStr("Name: %s | Health: %s | Studs: %d", plrName, tostring(hp), studs)
+                            entry.lastLevel = lvlStr
+                            entry.lastFaction = faction
+                            entry.nameLbl.Text = M.fmtStr("%s  [Lv. %s]", plrName, lvlStr)
+                            if faction == "Pirates" then
+                                entry.nameLbl.TextColor3 = ESP_COLOR_PIRATE
+                            elseif faction == "Marines" then
+                                entry.nameLbl.TextColor3 = ESP_COLOR_MARINE
+                            else
+                                entry.nameLbl.TextColor3 = ESP_COLOR_NEUTRAL
+                            end
                         end
+
+                        if entry.lastHp ~= hp or entry.lastMaxHp ~= maxHp or entry.lastStuds ~= studs or entry.lastFaction ~= faction then
+                            entry.lastHp = hp
+                            entry.lastMaxHp = maxHp
+                            entry.lastStuds = studs
+                            local facTag = (faction == "Pirates") and "Pirate" or ((faction == "Marines") and "Marine" or "Neutral")
+                            entry.infoLbl.Text = M.fmtStr("[%s]  HP: %d/%d  |  %dm", facTag, hp, maxHp, studs)
+                        end
+
                         if entry.lastAdornee ~= adornee then
                             entry.lastAdornee = adornee
                             entry.billboard.Adornee = adornee
@@ -5945,7 +5935,7 @@ do
 end
 
 ----------------------------------------------------------------
--- Blox Fruits 1-Click Fast Combo Macro (Saber X C -> Godhuman X C Z)
+-- Blox Fruits 1-Click Instant Combo Macro (Saber X Z -> Godhuman X C Z)
 ----------------------------------------------------------------
 do
     local MC = Runtime.Macro
@@ -6027,7 +6017,7 @@ do
         end
 
         local t0 = M.clock()
-        while tool.Parent ~= char and (M.clock() - t0) < 0.10 do
+        while tool.Parent ~= char and (M.clock() - t0) < 0.05 do
             if not (Config.Active and Env.bf_macro_enabled and MC.runId == myRunId) then
                 return false, nil
             end
@@ -6035,7 +6025,6 @@ do
         end
 
         LiveHookRefs.lastTool = nil
-        task.wait(0.02)
         return (tool.Parent == char), tool
     end
 
@@ -6110,12 +6099,13 @@ do
         local kc = KC_MAP[keyLetter]
         local vk = VK_MAP[keyLetter]
         local sent = false
+        local prevSkillRemoteT = LiveHookRefs.lastRemoteSkillT or -100
 
         if VIM and kc then
             local okDown = pcall(VIM.SendKeyEvent, VIM, true, kc, false, game)
             if okDown then
                 sent = true
-                task.wait(holdSec or 0.025)
+                task.wait(holdSec or 0.012)
                 pcall(VIM.SendKeyEvent, VIM, false, kc, false, game)
             end
         end
@@ -6124,14 +6114,18 @@ do
             local okKp = pcall(keypress, vk)
             if okKp then
                 sent = true
-                task.wait(holdSec or 0.025)
+                task.wait(holdSec or 0.012)
                 pcall(keyrelease, vk)
             end
         end
 
-        if not sent then
+        -- Mobile fallback: if VIM did not fire a skill remote on touch layout, trigger the Blox Fruits mobile skill button!
+        local isMobileTouch = (UIS.TouchEnabled and not UIS.KeyboardEnabled)
+        if (not sent) or (isMobileTouch and (LiveHookRefs.lastRemoteSkillT or -100) == prevSkillRemoteT) then
             triggerMobileSkillButtonFallback(keyLetter)
-            task.wait(holdSec or 0.025)
+            if not sent then
+                task.wait(holdSec or 0.012)
+            end
         end
 
         return true
@@ -6176,36 +6170,36 @@ do
             local okRun = pcall(function()
                 local anyFired = false
 
-                -- 1. SABER: X -> C
+                -- 1. SABER: X -> Z (Almost Instant!)
                 local hasSaber = safeEquipTool("saber", myRunId)
                 if hasSaber then
                     anyFired = true
                     setFloatLabel("⚔️ SABER X", Theme.CyberCyan)
-                    if not pressSkillKey("X", 0.025, myRunId) then return end
-                    if not safeWait(0.155, myRunId) then return end
+                    if not pressSkillKey("X", 0.012, myRunId) then return end
+                    if not safeWait(0.065, myRunId) then return end
 
-                    setFloatLabel("⚔️ SABER C", Theme.CyberCyan)
-                    if not pressSkillKey("C", 0.025, myRunId) then return end
-                    if not safeWait(0.165, myRunId) then return end
+                    setFloatLabel("⚔️ SABER Z", Theme.CyberCyan)
+                    if not pressSkillKey("Z", 0.012, myRunId) then return end
+                    if not safeWait(0.075, myRunId) then return end
                 end
 
                 if not (Config.Active and Env.bf_macro_enabled and MC.runId == myRunId) then return end
 
-                -- 2. GODHUMAN: X -> C -> Z
+                -- 2. GODHUMAN: X -> C -> Z (Almost Instant!)
                 local hasGH = safeEquipTool("godhuman", myRunId)
                 if hasGH then
                     anyFired = true
                     setFloatLabel("👊 GH X", Theme.SakuraPink)
-                    if not pressSkillKey("X", 0.025, myRunId) then return end
-                    if not safeWait(0.155, myRunId) then return end
+                    if not pressSkillKey("X", 0.012, myRunId) then return end
+                    if not safeWait(0.065, myRunId) then return end
 
                     setFloatLabel("👊 GH C", Theme.SakuraPink)
-                    if not pressSkillKey("C", 0.025, myRunId) then return end
-                    if not safeWait(0.165, myRunId) then return end
+                    if not pressSkillKey("C", 0.012, myRunId) then return end
+                    if not safeWait(0.075, myRunId) then return end
 
                     setFloatLabel("👊 GH Z", Theme.SakuraPink)
-                    if not pressSkillKey("Z", 0.025, myRunId) then return end
-                    if not safeWait(0.060, myRunId) then return end
+                    if not pressSkillKey("Z", 0.012, myRunId) then return end
+                    if not safeWait(0.030, myRunId) then return end
                 end
 
                 if MC.runId == myRunId then
@@ -6359,6 +6353,7 @@ local function stopCombatAndVisualSystems()
     playerCacheLoopStarted = false
     if Runtime.Aimbot and Runtime.Aimbot.stop then pcall(Runtime.Aimbot.stop) end
     if Runtime.Macro and Runtime.Macro.stop then pcall(Runtime.Macro.stop) end
+    if LiveHookRefs then LiveHookRefs.heldKeys = {}; LiveHookRefs.holdingSkillCount = 0 end
     for _, c in ipairs(Runtime.combatConns) do
         pcall(function() c:Disconnect() end)
     end
@@ -6806,13 +6801,30 @@ local function buildPlainHubUI(onRefresh, onKill)
     addToggleCard(
         Pages["Main"],
         6,
+        "🛡️ Team Check (Marine / Pirate)",
+        "ON: Skips your own team (Marine skips Marine · Pirate skips Pirate) & Allies • OFF: All players",
+        "bf_teamcheck",
+        function() return Env.bf_teamcheck end,
+        function(v)
+            Env.bf_teamcheck = v
+            if v and Runtime.Aimbot.manualPlr and Core.isTeammatePlayer(Runtime.Aimbot.manualPlr) then
+                Runtime.Aimbot.clearTarget()
+            end
+        end,
+        "Main",
+        165
+    )
+
+    addToggleCard(
+        Pages["Main"],
+        7,
         "🧱 Wallcheck (Line-of-Sight)",
         "ON: Only locks visible nearest enemies (skips behind walls/islands) • OFF: Through walls",
         "bf_wallcheck",
         function() return Env.bf_wallcheck end,
         function(v) Env.bf_wallcheck = v end,
         "Main",
-        165
+        200
     )
 
     -- Compact Nearest Skill Target Switcher Card (Mobile & PC)
@@ -6822,7 +6834,7 @@ local function buildPlainHubUI(onRefresh, onKill)
             Size = UDim2.new(1, -6, 0, 62),
             BackgroundColor3 = Theme.Card,
             BorderSizePixel = 0,
-            LayoutOrder = 7,
+            LayoutOrder = 8,
             ZIndex = 4,
         }, Pages["Main"])
         UILib.corner(ctrlCard, UDim.new(0, 7))
@@ -6908,7 +6920,7 @@ local function buildPlainHubUI(onRefresh, onKill)
 
     addToggleCard(
         Pages["Main"],
-        8,
+        9,
         "📱 Floating Target Switch Pill (Mobile / PC)",
         "On-screen draggable pill showing nearest target & distance with 1-tap switch",
         "bf_floating_switch",
@@ -6918,12 +6930,12 @@ local function buildPlainHubUI(onRefresh, onKill)
         235
     )
 
-    -- Macro Tab (Single Toggle Button -> Floating 1-Click Saber X C + Godhuman X C Z Combo Button)
+    -- Macro Tab (Single Toggle Button -> Floating 1-Click Instant Saber X Z + Godhuman X C Z Combo Button)
     addToggleCard(
         Pages["Macro"],
         1,
-        "⚡ Saber + Godhuman 1-Click Macro",
-        "ON: Shows floating button • 1 click casts Saber X C -> Godhuman X C Z (~0.9s)",
+        "⚡ Saber + Godhuman Instant Macro",
+        "ON: Shows floating button • 1 click casts Saber X -> Z then Godhuman X -> C -> Z (~0.4s)",
         "bf_macro_enabled",
         function() return Env.bf_macro_enabled end,
         function(v) Runtime.Macro.setEnabled(v) end,
@@ -6931,20 +6943,20 @@ local function buildPlainHubUI(onRefresh, onKill)
         30
     )
 
-    -- Esp Tab (Player ESP Only — Clean Blox Fruits Build)
+    -- Esp Tab (Blox Fruits Native-Style ESP with Infinite Range)
     addStatusCard(
         Pages["Esp"],
         1,
-        "👁️ Player ESP Suite",
-        "Shows Name, Health & Studs across the map (Zero-Lag Dirty-Checked)",
+        "👁️ Blox Fruits Player ESP (Inf Range)",
+        "Red = Pirate • Blue = Marine • Shows Level, HP & Distance across the entire map",
         Theme.CyberCyan
     )
 
     addToggleCard(
         Pages["Esp"],
         2,
-        "👁️ Player ESP (Name | Health | Studs)",
-        "Shows Name, Health, Studs (Inf Range + Stream-Proof)",
+        "👁️ Player ESP (Pirate Red · Marine Blue · Level)",
+        "Blox Fruits style Name + [Lv.] + HP + Studs with Infinite Range (Stream-Proof)",
         "sneeky_esp",
         function() return Env.sneeky_esp end,
         function(v) Env.sneeky_esp = v end,
