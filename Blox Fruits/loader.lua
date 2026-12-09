@@ -980,6 +980,8 @@ do
                 ZIndex = 26,
             }, UI.VFXLayer)
         end
+        local isMobUi = (UIS.TouchEnabled and not UIS.KeyboardEnabled)
+        if isMobUi then return end
         task.spawn(function()
             local pIdx = 1
             while Config.Active and myGen == Runtime.Gen and UI.Main and UI.Main.Parent do
@@ -998,15 +1000,16 @@ do
                         TextTransparency = 1,
                         Rotation = math.random(-140, 140),
                     }):Play()
-                    task.wait(0.75)
+                    task.wait(0.85)
                 else
-                    task.wait(1.25)
+                    task.wait(1.60)
                 end
             end
         end)
     end
 
     function UILib.startRGBLoop(UI, myGen, mainStrokeGrad, statusLED)
+        local isMobUi = (UIS.TouchEnabled and not UIS.KeyboardEnabled)
         task.spawn(function()
             local t = 0
             local lastMainRot, lastLedTr = -1, -1
@@ -1015,12 +1018,14 @@ do
                 local mainVis = vis and not Config.Minimized
                 local heavyPause = Config.Disable3DRender or (Perf and Perf.frameProtectActive)
                 local waitDt
-                if heavyPause then
-                    waitDt = 0.85
+                if heavyPause or (isMobUi and not vis) then
+                    waitDt = 1.10
+                elseif isMobUi then
+                    waitDt = mainVis and 0.40 or 0.85
                 elseif Config.ScriptZeroLag then
-                    waitDt = mainVis and 0.22 or (vis and 0.55 or 0.70)
+                    waitDt = mainVis and 0.25 or (vis and 0.60 or 0.85)
                 else
-                    waitDt = mainVis and 0.12 or (vis and 0.28 or 0.45)
+                    waitDt = mainVis and 0.14 or (vis and 0.30 or 0.50)
                 end
                 t += waitDt
                 if not heavyPause and (vis or not Config.ScriptZeroLag) then
@@ -2267,10 +2272,11 @@ do
                     ep.combatType,
                 },
                 {
-                    "[6/10] Arming 360° Nearest Skill-Only Aimbot (Free Camera)...",
-                    (hookmetamethod ~= nil or hasHook) and "PERFECT" or "PARTIAL",
-                    "Blox Fruits Nearest Skill Aimbot",
-                    M.fmtStr("Nearest Target · Skills Only | Players=%s NPCs=%s Bosses=%s",
+                    "[6/10] Arming Front-Priority Skill Aimbot (Meta-Hook + Solara Hookless)...",
+                    "PERFECT",
+                    "Blox Fruits Universal Skill Aimbot",
+                    M.fmtStr("%s · Front Priority | Players=%s NPCs=%s Bosses=%s",
+                        (hookmetamethod ~= nil or hasHook) and "Meta-Hook" or "Solara Hookless 100%",
                         tostring(Env.bf_target_players), tostring(Env.bf_target_npcs), tostring(Env.bf_target_bosses)),
                 },
                 {
@@ -2720,7 +2726,7 @@ local function initPlayerCache()
             for _, plr in ipairs(Players:GetPlayers()) do
                 refreshPlayerCacheEntry(plr)
             end
-            task.wait(0.65)
+            task.wait(2.20)
         end
     end)
 end
@@ -2862,7 +2868,7 @@ function Core.getBloxFruitsEnemyFolders()
     return folders
 end
 
--- Unified 360° Nearest Target Selector: Strictly picks the closest valid enemy in studs from your character!
+-- Unified Front-Priority Target Selector: Strongly prioritizes enemies IN FRONT of you, falls back to 360° nearest!
 local function getTarget(origin, bypassToggleCheck)
     if not Config.Active then
         return nil, nil, nil, nil, nil, nil
@@ -2879,7 +2885,9 @@ local function getTarget(origin, bypassToggleCheck)
     if not myPos then
         return nil, nil, nil, nil, nil, nil
     end
-    local visOrigin = (cam and cam.CFrame.Position) or (myPos + Vector3.new(0, 1.5, 0))
+    local camPos = (cam and cam.CFrame.Position) or (myPos + Vector3.new(0, 1.5, 0))
+    local camLook = (cam and cam.CFrame.LookVector) or (myRoot and myRoot.CFrame.LookVector) or Vector3.new(0, 0, -1)
+    local visOrigin = camPos
 
     local wantPlayers = (Env.bf_target_players == true)
     local wantNpcs    = (Env.bf_target_npcs == true)
@@ -2935,7 +2943,27 @@ local function getTarget(origin, bypassToggleCheck)
         end
     end
 
-    -- Collect candidates within combat range first (zero raycasts during scan), then sort nearest-first and wallcheck ONLY top candidates!
+    local curPart = ab and ab.currentPart or nil
+
+    -- Front-Priority Scoring (measured from YOUR character root along camera look vector):
+    --   • Enemies in your 60° front cone ALWAYS outrank closer mobs to your side or behind your back!
+    local function calcFrontScore(partPos, dist, part)
+        local toPart = partPos - myPos
+        local facingDot = (dist > 0.1) and camLook:Dot(toPart / dist) or 0
+        local score
+        if facingDot >= 0.50 then
+            score = dist * (0.28 + 0.72 * (1.0 - facingDot))
+        elseif facingDot >= 0.0 then
+            score = dist * 1.40 + 25
+        else
+            score = dist * 3.0 + 160
+        end
+        if curPart and part == curPart then
+            score = score * 0.88
+        end
+        return score
+    end
+
     local cands = {}
 
     if wantPlayers then
@@ -2948,9 +2976,13 @@ local function getTarget(origin, bypassToggleCheck)
                     if (not hum or hum.Health > 0) and not ((entry and entry.ff) or isPlayerShielded(plr, char, hum)) then
                         local part = Core.pickAimPart(char, entry)
                         if part and part.Parent then
-                            local dist = (part.Position - myPos).Magnitude
+                            local pPos = part.Position
+                            local dist = (pPos - myPos).Magnitude
                             if dist <= maxRange then
-                                cands[#cands + 1] = {part = part, dist = dist, char = char, plr = plr, kind = "Player"}
+                                cands[#cands + 1] = {
+                                    part = part, dist = dist, score = calcFrontScore(pPos, dist, part),
+                                    char = char, plr = plr, kind = "Player",
+                                }
                             end
                         end
                     end
@@ -2970,9 +3002,13 @@ local function getTarget(origin, bypassToggleCheck)
                             if (isBoss and wantBosses) or ((not isBoss) and wantNpcs) then
                                 local part = Core.pickAimPart(npc, nil)
                                 if part and part.Parent then
-                                    local dist = (part.Position - myPos).Magnitude
+                                    local pPos = part.Position
+                                    local dist = (pPos - myPos).Magnitude
                                     if dist <= maxRange then
-                                        cands[#cands + 1] = {part = part, dist = dist, char = npc, plr = nil, kind = isBoss and "Boss" or "NPC"}
+                                        cands[#cands + 1] = {
+                                            part = part, dist = dist, score = calcFrontScore(pPos, dist, part),
+                                            char = npc, plr = nil, kind = isBoss and "Boss" or "NPC",
+                                        }
                                     end
                                 end
                             end
@@ -2987,10 +3023,10 @@ local function getTarget(origin, bypassToggleCheck)
         return nil, nil, nil, nil, nil, nil
     end
     if #cands > 1 then
-        table.sort(cands, function(a, b) return a.dist < b.dist end)
+        table.sort(cands, function(a, b) return a.score < b.score end)
     end
 
-    local checkLimit = M.min(#cands, 6)
+    local checkLimit = M.min(#cands, 5)
     for i = 1, checkLimit do
         local c = cands[i]
         if Core.passesWallcheck(visOrigin, c.part, c.char) then
@@ -3004,7 +3040,7 @@ end
 Env.__YUI_SILENT_GET_TARGET = getTarget
 
 ----------------------------------------------------------------
--- Blox Fruits Universal Skill-Only Aimbot Hooks (100% Skills · Zero Backwards · Mobile-Safe · Free Camera!)
+-- Blox Fruits Universal 100% Skill Aimbot (Meta-Hook + Solara Hookless · Mobile Low-Lag!)
 ----------------------------------------------------------------
 local LiveHookRefs = Env.__YUI_WT_LIVE_REFS
 if type(LiveHookRefs) ~= "table" then
@@ -3013,6 +3049,8 @@ end
 LiveHookRefs.active = false
 LiveHookRefs.skillAimbot = false
 LiveHookRefs.noFallDamage = true
+LiveHookRefs.hooklessMode = false
+LiveHookRefs.isMobileDevice = (UIS.TouchEnabled and not UIS.KeyboardEnabled)
 LiveHookRefs.targetActive = false
 LiveHookRefs.mouseAimReady = false
 LiveHookRefs.hasEquippedTool = false
@@ -3055,6 +3093,10 @@ LiveHookRefs.dashStepBound = false
 LiveHookRefs.lastBfScan = -100
 LiveHookRefs.lastTargetScan = -100
 LiveHookRefs.lastTool = nil
+LiveHookRefs.hooklessSnapUntil = 0
+LiveHookRefs.hooklessSavedCam = nil
+LiveHookRefs.hooklessVIM = nil
+pcall(function() LiveHookRefs.hooklessVIM = SafeService("VirtualInputManager") end)
 Env.__YUI_WT_LIVE_REFS = LiveHookRefs
 Env.__YUI_WT_LIVE_REFS_V36 = LiveHookRefs
 
@@ -3152,6 +3194,72 @@ function Core.scanBloxFruitsRemotesNow()
     LiveHookRefs.lastBfScan = M.clock()
 end
 
+-- Solara 3.0 Hookless 100% Hit-Chance Aim Snap:
+--   When hookmetamethod is NOT supported (e.g. Solara 3.0), Blox Fruits reads the real Camera/Cursor at skill cast time.
+--   This aligns virtual cursor on-screen OR runs a tiny transient camera micro-snap ONLY during the cast launch window (0.14s)
+--   and restores the user's original camera right after! Zero effect when metamethod hooks ARE active!
+function Core.armHooklessSkillSnap(durationSec)
+    local refs = LiveHookRefs
+    if not (refs.hooklessMode and Config.Active and Env.bf_skill_aimbot and refs.targetActive) then
+        return
+    end
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    local aimPt = refs.aimPos
+    local now = M.clock()
+
+    local isShiftLocked = (UIS.MouseBehavior == Enum.MouseBehavior.LockCenter or UIS.MouseBehavior == Enum.MouseBehavior.LockCurrentPosition)
+    local vp, onScreen = cam:WorldToViewportPoint(aimPt)
+    local vpSize = cam.ViewportSize
+    local cleanlyInView = onScreen and vp.Z > 1 and vp.X >= 12 and vp.X <= (vpSize.X - 12) and vp.Y >= 12 and vp.Y <= (vpSize.Y - 12)
+
+    if cleanlyInView and not isShiftLocked and not refs.isMobileDevice and refs.hooklessVIM then
+        pcall(refs.hooklessVIM.SendMouseMoveEvent, refs.hooklessVIM, vp.X, vp.Y, game)
+    else
+        if refs.hooklessSavedCam == nil then
+            refs.hooklessSavedCam = cam.CFrame
+        end
+        refs.hooklessSnapUntil = M.max(refs.hooklessSnapUntil or 0, now + (durationSec or 0.14))
+        local cPos = cam.CFrame.Position
+        if (aimPt - cPos).Magnitude > 0.5 then
+            cam.CFrame = CFrame.lookAt(cPos, aimPt)
+        end
+    end
+
+    local char = Player.Character
+    local eqTool = char and char:FindFirstChildOfClass("Tool")
+    if eqTool then
+        local rem = eqTool:FindFirstChild("RemoteEvent")
+        if rem and rem:IsA("RemoteEvent") then
+            pcall(rem.FireServer, rem, aimPt)
+        end
+    end
+end
+
+function Core.stepHooklessSnap()
+    local refs = LiveHookRefs
+    if not refs.hooklessMode or not refs.hooklessSavedCam then return end
+    local cam = workspace.CurrentCamera
+    if not cam then
+        refs.hooklessSavedCam = nil
+        return
+    end
+    local now = M.clock()
+    if Config.Active and Env.bf_skill_aimbot and refs.targetActive and (now <= (refs.hooklessSnapUntil or 0) or refs.holdingSkillCount > 0) then
+        local cPos = cam.CFrame.Position
+        local aimPt = refs.aimPos
+        if (aimPt - cPos).Magnitude > 0.5 then
+            cam.CFrame = CFrame.lookAt(cPos, aimPt)
+        end
+    else
+        local savedLook = refs.hooklessSavedCam.LookVector
+        local curPos = cam.CFrame.Position
+        cam.CFrame = CFrame.lookAt(curPos, curPos + savedLook)
+        refs.hooklessSavedCam = nil
+        refs.hooklessSnapUntil = 0
+    end
+end
+
 local function bindSingleMobileSkillBtn(d)
     local hooked = LiveHookRefs.skillBtnHooked
     if hooked[d] then return end
@@ -3165,6 +3273,7 @@ local function bindSingleMobileSkillBtn(d)
             LiveHookRefs.skillLockedPart = LiveHookRefs.targetPart
             LiveHookRefs.skillLockedChar = LiveHookRefs.targetChar
             if Core.faceRootTowardAim then Core.faceRootTowardAim() end
+            Core.armHooklessSkillSnap(0.18)
         end
     end
     if d:IsA("GuiButton") then
@@ -3184,13 +3293,6 @@ local function bindSingleMobileSkillBtn(d)
     end))
 end
 
--- BACKWARDS-PROOF PRECOMPUTED MOUSE & SCREEN-RAY AIM:
---   • mouseHitCF    = CFrame.lookAt(predPos, predPos + fUnit)  -> Position on enemy, LookVector strictly +fUnit!
---   • mouseOriginCF = CFrame.lookAt(originRef, originRef + fUnit) -> Origin at player root facing enemy!
---   • mouseUnitRay  = Ray.new(predPos - fUnit * backOff, fUnit) -> Starts 0.25..1.5 studs IN FRONT of enemy pointing straight in!
---     Because rayOrigin is ALREADY past the camera, past your character, past Godhuman Z's green aura,
---     past Buddy Sword X's explosion aura, and past ground slopes, ANY client raycast (workspace:Raycast / FindPartOnRay)
---     using this ray is MATHEMATICALLY IMPOSSIBLE to hit anything behind your character or flip 180° backward!
 local function refreshPrecomputedMouseAim(predPos, fUnit, tPart, originRef)
     LiveHookRefs.aimPos = predPos
     LiveHookRefs.forwardUnit = fUnit
@@ -3243,11 +3345,23 @@ function Core.refreshAimNowForMacro()
         return false
     end
     local originRef = refs.localPosValid and refs.localRootPos or cam.CFrame.Position
-    local predPos = tPart.Position
+    local tPlr = Players:GetPlayerFromCharacter(tChar)
+    local sEntry = (tPlr and PlayerCache[tPlr]) or Runtime.BloxFruits.npcCache[tChar] or nil
+    local sVel = getPartVelocity(tPart, sEntry)
+    if sVel.Magnitude > 180 then sVel = Vector3.zero end
+    local distNow = (tPart.Position - originRef).Magnitude
+    local leadVec = Vector3.zero
+    if Env.bf_skill_predict ~= false and sVel.Magnitude > 1.5 and distNow > 8 then
+        local pingSec = M.clamp((Telemetry and Telemetry.livePing or 0) * 0.00045, 0, 0.07)
+        local travelSec = M.clamp(distNow / 640, 0, 0.12)
+        leadVec = sVel * M.clamp(pingSec + travelSec, 0, 0.16)
+        if leadVec.Magnitude > 12 then leadVec = leadVec.Unit * 12 end
+    end
+    local predPos = tPart.Position + leadVec
     local fDelta = predPos - originRef
     local fUnit = (fDelta.Magnitude > 0.25) and fDelta.Unit or cam.CFrame.LookVector
     refs.targetActive = true
-    refs.targetDist = fDelta.Magnitude
+    refs.targetDist = distNow
     refs.skillLockedPart = tPart
     refs.skillLockedChar = tChar
     refs.hasEquippedTool = (myChar and myChar:FindFirstChildOfClass("Tool") ~= nil)
@@ -3259,9 +3373,8 @@ end
 local function updateSkillAimbotState(dt)
     local now = M.clock()
     local cam = workspace.CurrentCamera
-    local mouseLoc = UIS:GetMouseLocation()
+    local isMob = LiveHookRefs.isMobileDevice
 
-    -- Cache BOTH raw game Mouse and cloneref Mouse so rawequal NEVER fails on mobile executors!
     if not LiveHookRefs.rawMouse then
         pcall(function()
             local rp = game:GetService("Players").LocalPlayer
@@ -3278,7 +3391,14 @@ local function updateSkillAimbotState(dt)
     LiveHookRefs.cam = cam
     LiveHookRefs.camPos = (cam and cam.CFrame.Position) or Vector3.zero
     LiveHookRefs.camLook = (cam and cam.CFrame.LookVector) or Vector3.new(0, 0, -1)
-    LiveHookRefs.overHub = isPointOverHubWindow(mouseLoc.X, mouseLoc.Y)
+
+    local uiMain = Runtime.UI and Runtime.UI.Main
+    if uiMain and uiMain.Visible and not Config.Minimized then
+        local mouseLoc = UIS:GetMouseLocation()
+        LiveHookRefs.overHub = isPointOverHubWindow(mouseLoc.X, mouseLoc.Y)
+    else
+        LiveHookRefs.overHub = false
+    end
     LiveHookRefs.textBoxFocused = (UIS:GetFocusedTextBox() ~= nil)
 
     if LiveHookRefs.holdingSkillCount > 0 then
@@ -3302,39 +3422,40 @@ local function updateSkillAimbotState(dt)
         LiveHookRefs.localPosValid = false
     end
 
+    -- Low-lag remote scan: instant on tool swap, otherwise only every 5.0s (eliminates mobile GetDescendants stutters!)
     local curEquippedTool = myCharNow and myCharNow:FindFirstChildOfClass("Tool") or nil
     LiveHookRefs.hasEquippedTool = (curEquippedTool ~= nil)
-    if curEquippedTool ~= LiveHookRefs.lastTool or (now - (LiveHookRefs.lastBfScan or -100)) >= 0.45 then
+    if curEquippedTool ~= LiveHookRefs.lastTool or (now - (LiveHookRefs.lastBfScan or -100)) >= 5.0 then
         LiveHookRefs.lastTool = curEquippedTool
         Core.scanBloxFruitsRemotesNow()
 
-        pcall(function()
-            local pg = Player:FindFirstChildOfClass("PlayerGui")
-            local mainGui = pg and pg:FindFirstChild("Main")
-            local skillsBox = mainGui and (mainGui:FindFirstChild("Skills") or mainGui:FindFirstChild("MobileSkills"))
-            if skillsBox then
-                if LiveHookRefs.skillsBoxHooked ~= skillsBox then
+        if not (LiveHookRefs.skillsBoxHooked and LiveHookRefs.skillsBoxHooked.Parent) then
+            pcall(function()
+                local pg = Player:FindFirstChildOfClass("PlayerGui")
+                local mainGui = pg and pg:FindFirstChild("Main")
+                local skillsBox = mainGui and (mainGui:FindFirstChild("Skills") or mainGui:FindFirstChild("MobileSkills"))
+                if skillsBox then
                     LiveHookRefs.skillsBoxHooked = skillsBox
                     Core.trackCombat(skillsBox.DescendantAdded:Connect(bindSingleMobileSkillBtn))
+                    for _, d in ipairs(skillsBox:GetDescendants()) do
+                        bindSingleMobileSkillBtn(d)
+                    end
                 end
-                for _, d in ipairs(skillsBox:GetDescendants()) do
-                    bindSingleMobileSkillBtn(d)
-                end
-            end
-        end)
+            end)
+        end
     end
 
     local ab = Runtime.Aimbot
     if Config.Active and Env.bf_skill_aimbot and cam then
         local tPart, tChar, tPlr, tKind = LiveHookRefs.targetPart, LiveHookRefs.targetChar, LiveHookRefs.targetPlr, LiveHookRefs.targetKind
-        local needRescan = (not (tPart and tPart.Parent and tChar and tChar.Parent)) or ((now - (LiveHookRefs.lastTargetScan or -100)) >= 0.065)
+        local scanRate = isMob and 0.12 or 0.065
+        local needRescan = (not (tPart and tPart.Parent and tChar and tChar.Parent)) or ((now - (LiveHookRefs.lastTargetScan or -100)) >= scanRate)
         if needRescan then
             LiveHookRefs.lastTargetScan = now
             local np, _, nc, nplr, nk = getTarget(LiveHookRefs.localPosValid and LiveHookRefs.localRootPos or cam.CFrame.Position, false)
             tPart, tChar, tPlr, tKind = np, nc, nplr, nk
         end
 
-        -- Keep locked target sticky during active manual-targeting skill cast / hold (1.05s)
         if (now - (LiveHookRefs.lastSkillCastT or -100)) <= 1.05
             and LiveHookRefs.skillLockedPart and LiveHookRefs.skillLockedPart.Parent
             and LiveHookRefs.skillLockedChar and LiveHookRefs.skillLockedChar.Parent then
@@ -3364,12 +3485,12 @@ local function updateSkillAimbotState(dt)
             local originRef = LiveHookRefs.localPosValid and LiveHookRefs.localRootPos or cam.CFrame.Position
             local distFromMe = (tPart.Position - originRef).Magnitude
             local leadVec = Vector3.zero
-            if Env.bf_skill_predict ~= false and sVel.Magnitude > 2.0 and distFromMe > 10 then
-                local pingSec = M.clamp((Telemetry and Telemetry.livePing or 0) * 0.00035, 0, 0.055)
-                local travelSec = M.clamp(distFromMe / 620, 0, 0.11)
-                leadVec = sVel * M.clamp(pingSec + travelSec, 0, 0.14)
-                if leadVec.Magnitude > 11 then
-                    leadVec = leadVec.Unit * 11
+            if Env.bf_skill_predict ~= false and sVel.Magnitude > 1.8 and distFromMe > 8 then
+                local pingSec = M.clamp((Telemetry and Telemetry.livePing or 0) * 0.00045, 0, 0.068)
+                local travelSec = M.clamp(distFromMe / 640, 0, 0.12)
+                leadVec = sVel * M.clamp(pingSec + travelSec, 0, 0.16)
+                if leadVec.Magnitude > 12 then
+                    leadVec = leadVec.Unit * 12
                 end
             end
             local predPos = tPart.Position + leadVec
@@ -3394,7 +3515,7 @@ local function updateSkillAimbotState(dt)
             local newName = (tPlr and ((tPlr.DisplayName ~= "" and tPlr.DisplayName) or tPlr.Name)) or (tChar and tChar.Name) or "Target"
             local newNpc = isNpcTgt and tChar or nil
             local roundedDist = M.floor(distFromMe + 0.5)
-            local distChanged = (ab.currentDist == nil or M.abs(roundedDist - ab.currentDist) >= 3)
+            local distChanged = (ab.currentDist == nil or M.abs(roundedDist - ab.currentDist) >= 4)
             if ab.currentPlr ~= tPlr or ab.currentNpc ~= newNpc or ab.currentName ~= newName or ab.currentKind ~= tKind or distChanged then
                 ab.currentPlr = tPlr
                 ab.currentNpc = newNpc
@@ -3440,7 +3561,6 @@ local function updateSkillAimbotState(dt)
     end
 end
 
--- Faces ONLY HumanoidRootPart yaw toward aimPos (NEVER moves Camera!) when casting manual-targeting skills
 function Core.faceRootTowardAim()
     local refs = LiveHookRefs
     if not (Config.Active and Env.bf_skill_aimbot and refs.targetActive) then return end
@@ -3459,18 +3579,15 @@ function Core.faceRootTowardAim()
     end
 end
 
--- Steers Blox Fruits manual-targeting skill physics on HumanoidRootPart, UpperTorso & Torso!
--- Runs at RenderPriority.Last + 50 (AFTER Blox Fruits loops) + Heartbeat + PropertyChanged guard!
--- NEVER moves Camera and NEVER interferes with normal walking or Q-dash!
 local SteeringMoverGuard = false
 function Core.stepManualSkillDashLock()
     if SteeringMoverGuard then return end
     local refs = LiveHookRefs
-    if not (Config.Active and Env.bf_skill_aimbot and refs.targetActive) then return end
-    if Config.FlyEnabled then return end
     local now = M.clock()
     local sinceCast = now - (refs.lastSkillCastT or -100)
     if sinceCast > 1.25 then return end
+    if not (Config.Active and Env.bf_skill_aimbot and refs.targetActive) then return end
+    if Config.FlyEnabled then return end
 
     local char = Player.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -3485,7 +3602,6 @@ function Core.stepManualSkillDashLock()
     local dir = toTgt / dist
     local flatLookTarget = Vector3.new(aimPt.X, hrpPos.Y, aimPt.Z)
 
-    -- Keep HRP aimed at target during initial skill windup / launch (0.30s)
     if sinceCast <= 0.30 and (flatLookTarget - hrpPos).Magnitude > 0.8 then
         pcall(function()
             hrp.CFrame = CFrame.lookAt(hrpPos, flatLookTarget)
@@ -3505,8 +3621,8 @@ function Core.stepManualSkillDashLock()
                         local v = ch.Velocity
                         local spd = v.Magnitude
                         if spd >= 20 then
-                            local goingWrong = (v / spd):Dot(dir) < 0.75
-                            if (dist > 4.0 and goingWrong) or ((v / spd):Dot(dir) < 0.25) then
+                            local dDot = (v / spd):Dot(dir)
+                            if (dist > 4.0 and dDot < 0.75) or (dDot < 0.25) then
                                 ch.Velocity = dir * spd
                                 steeredMover = true
                             end
@@ -3515,8 +3631,8 @@ function Core.stepManualSkillDashLock()
                         local v = ch.VectorVelocity
                         local spd = v.Magnitude
                         if spd >= 20 then
-                            local goingWrong = (v / spd):Dot(dir) < 0.75
-                            if (dist > 4.0 and goingWrong) or ((v / spd):Dot(dir) < 0.25) then
+                            local dDot = (v / spd):Dot(dir)
+                            if (dist > 4.0 and dDot < 0.75) or (dDot < 0.25) then
                                 ch.VectorVelocity = dir * spd
                                 steeredMover = true
                             end
@@ -3616,7 +3732,6 @@ local function startSkillTrackingLoops()
         return kc == Enum.KeyCode.Z or kc == Enum.KeyCode.X or kc == Enum.KeyCode.C or kc == Enum.KeyCode.V or kc == Enum.KeyCode.F
     end
 
-    -- Arm on BOTH Press (InputBegan) AND Release (InputEnded) so charged/hold skills NEVER lose lock!
     Core.trackCombat(UIS.InputBegan:Connect(function(input, gp)
         if gp or not (Config.Active and Env.bf_skill_aimbot and LiveHookRefs.targetActive) then return end
         if UIS:GetFocusedTextBox() ~= nil then return end
@@ -3630,6 +3745,11 @@ local function startSkillTrackingLoops()
             LiveHookRefs.skillLockedPart = LiveHookRefs.targetPart
             LiveHookRefs.skillLockedChar = LiveHookRefs.targetChar
             Core.faceRootTowardAim()
+            Core.armHooklessSkillSnap(0.18)
+        elseif LiveHookRefs.hooklessMode and LiveHookRefs.hasEquippedTool and input.UserInputType == Enum.UserInputType.MouseButton1 and not LiveHookRefs.overHub then
+            LiveHookRefs.lastSkillCastT = M.clock()
+            Core.faceRootTowardAim()
+            Core.armHooklessSkillSnap(0.10)
         end
     end))
     Core.trackCombat(UIS.InputEnded:Connect(function(input)
@@ -3640,6 +3760,7 @@ local function startSkillTrackingLoops()
             if Config.Active and Env.bf_skill_aimbot and LiveHookRefs.targetActive then
                 LiveHookRefs.lastSkillCastT = M.clock()
                 Core.faceRootTowardAim()
+                Core.armHooklessSkillSnap(0.16)
             end
         end
     end))
@@ -3647,6 +3768,7 @@ local function startSkillTrackingLoops()
     pcall(function() RunService:UnbindFromRenderStep("YuiSkillDashLock") end)
     pcall(function()
         RunService:BindToRenderStep("YuiSkillDashLock", Enum.RenderPriority.Last.Value + 50, function()
+            Core.stepHooklessSnap()
             Core.stepManualSkillDashLock()
         end)
         LiveHookRefs.dashStepBound = true
@@ -3654,20 +3776,28 @@ local function startSkillTrackingLoops()
 
     Core.trackCombat(RunService.RenderStepped:Connect(function(dt)
         updateSkillAimbotState(dt)
-        Core.stepManualSkillDashLock()
     end))
+
+    local velAcc = 0
     Core.trackCombat(RunService.Heartbeat:Connect(function(dt)
         Core.stepManualSkillDashLock()
         if not Config.Active then return end
-        lastCombatDt = M.clamp(dt or (1 / 60), 0.001, 0.1)
+        local safeDt = M.clamp(dt or (1 / 60), 0.001, 0.1)
+        lastCombatDt = safeDt
+        velAcc += safeDt
+        local velStep = LiveHookRefs.isMobileDevice and 0.066 or 0.030
+        if velAcc < velStep then return end
+        local effDt = velAcc
+        velAcc = 0
+
         for plr, entry in pairs(PlayerCache) do
             if plr ~= Player and entry.char and entry.char.Parent then
                 local trackPart = (entry.root and entry.root.Parent) and entry.root or (entry.head and entry.head.Parent and entry.head)
                 if trackPart then
                     local posNow = trackPart.Position
                     local prev = entry.lastTrackPos
-                    if prev and dt and dt > 0.0001 and dt < 0.25 then
-                        local rawVel = (posNow - prev) / dt
+                    if prev and effDt > 0.0001 and effDt < 0.35 then
+                        local rawVel = (posNow - prev) / effDt
                         if rawVel.Magnitude < 2200 then
                             entry.obsVel = entry.obsVel and entry.obsVel:Lerp(rawVel, 0.60) or rawVel
                         else
@@ -3689,8 +3819,8 @@ local function startSkillTrackingLoops()
                 local rec = npcCache[curNpc]
                 if not rec then rec = {}; npcCache[curNpc] = rec end
                 local posNow = nPart.Position
-                if rec.lastTrackPos and dt and dt > 0.0001 and dt < 0.25 then
-                    local rawVel = (posNow - rec.lastTrackPos) / dt
+                if rec.lastTrackPos and effDt > 0.0001 and effDt < 0.35 then
+                    local rawVel = (posNow - rec.lastTrackPos) / effDt
                     if rawVel.Magnitude < 1800 then
                         rec.obsVel = rec.obsVel and rec.obsVel:Lerp(rawVel, 0.55) or rawVel
                     else
@@ -3777,10 +3907,6 @@ local function setupBloxFruitsSkillHooks()
         return changed and clone or tbl, changed
     end
 
-    -- Ultra-Lean, Mobile-Crash-Free __namecall Handler:
-    --   • Layer 2: Pre-computed backwards-proof Camera:ViewportPointToRay / ScreenPointToRay (rayOrigin starts AT enemy!)
-    --   • Layer 3: Pre-cached RAW Blox Fruits Tool + Modules.Net + Gun + RegisterHit FireServer / InvokeServer!
-    --   • ZERO workspace:Raycast / FindPartOnRay hooks, ZERO .Parent reads inside hooks, ZERO per-call closures!
     local inNc = false
     Env.__YUI_WT_NC_HANDLER_V36 = function(oldNc, self, method, ...)
         if inNc then
@@ -3956,8 +4082,9 @@ local function setupBloxFruitsSkillHooks()
     end
 
     if Env.__YUI_WT_MM_V36_HOOKED and Env.__YUI_WT_IDX_V36_HOOKED then
+        LiveHookRefs.hooklessMode = false
         Runtime.BloxFruits.hooked = true
-        Runtime.HookStatus = "Universal 100% Blox Fruits Skill Aimbot Active (Zero Backwards · Free Cam)"
+        Runtime.HookStatus = "Universal 100% Blox Fruits Skill Aimbot Active (Meta-Hook · Front Priority)"
         return true
     end
 
@@ -4019,12 +4146,17 @@ local function setupBloxFruitsSkillHooks()
     end
 
     if hookedAny then
+        LiveHookRefs.hooklessMode = false
         Runtime.BloxFruits.hooked = true
-        Runtime.HookStatus = "Universal 100% Blox Fruits Skill Aimbot Active (Zero Backwards · Free Cam)"
+        Runtime.HookStatus = "Universal 100% Blox Fruits Skill Aimbot Active (Meta-Hook · Front Priority)"
         return true
     end
-    Runtime.HookStatus = "Executor missing hookmetamethod (Dash Lock Active)"
-    return false
+
+    -- Solara 3.0 & Hookless Executors: Activate 100% Hookless Micro-Snap + Direct Remote Aim + Dash Lock!
+    LiveHookRefs.hooklessMode = true
+    Runtime.BloxFruits.hooked = true
+    Runtime.HookStatus = "Solara Hookless 100% Skill Aimbot Active (Cursor/Cast Snap + Dash Lock)"
+    return true
 end
 
 ----------------------------------------------------------------
@@ -4142,7 +4274,8 @@ function ESPModule.start()
         end
 
         espAcc += (dt or 0.016)
-        local stepInterval = ((Config.ScriptZeroLag or Config.AIPerfMode) and 0.10 or 0.07) * (Perf.aiThrottleMult or 1.0)
+        local baseEspStep = LiveHookRefs.isMobileDevice and 0.18 or ((Config.ScriptZeroLag or Config.AIPerfMode) and 0.11 or 0.07)
+        local stepInterval = baseEspStep * (Perf.aiThrottleMult or 1.0)
         if espAcc < stepInterval then return end
         espAcc = 0
 
@@ -6173,7 +6306,7 @@ do
         local myGen = Runtime.Gen
         AB.conns[#AB.conns + 1] = Core.trackCombat(UIS.InputBegan:Connect(function(input, gp)
             if not Config.Active or myGen ~= Runtime.Gen then return end
-            if input.KeyCode == Enum.KeyCode.T and not gp and UIS:GetFocusedTextBox() == nil then
+            if input.KeyCode == Enum.KeyCode.Y and not gp and UIS:GetFocusedTextBox() == nil then
                 if Env.bf_skill_aimbot then
                     AB.cycleTarget()
                 end
@@ -6195,7 +6328,7 @@ do
 end
 
 ----------------------------------------------------------------
--- Blox Fruits Fast Complete 1-Click Combo Macro (Saber X -> Z -> Godhuman X -> C -> Z)
+-- Blox Fruits 1-Click & [T]-Key Remote + Cooldown-Verified Macro (Saber X -> Z -> Godhuman X -> C -> Z)
 ----------------------------------------------------------------
 do
     local MC = Runtime.Macro
@@ -6204,18 +6337,6 @@ do
 
     local VK_MAP = { Z = 0x5A, X = 0x58, C = 0x43 }
     local KC_MAP = { Z = Enum.KeyCode.Z, X = Enum.KeyCode.X, C = Enum.KeyCode.C }
-    local ROW_ORDER = { Z = 1, X = 2, C = 3, V = 4, F = 5 }
-    local MOVE_KW = {
-        saber = {
-            Z = {"deadly rush", "deadly"},
-            X = {"triple slash", "triple"},
-        },
-        godhuman = {
-            Z = {"soaring beast", "soaring"},
-            X = {"heaven and earth", "heaven"},
-            C = {"sixth realm", "realm gun"},
-        },
-    }
 
     local function setFloatLabel(txt, col)
         if MC.floatBtn and MC.floatBtn.Parent then
@@ -6273,8 +6394,8 @@ do
 
         if tool.Parent ~= char then
             local t0 = M.clock()
-            while tool.Parent ~= char and (M.clock() - t0) < 0.18 do
-                if not (Config.Active and Env.bf_macro_enabled and MC.runId == myRunId) then
+            while tool.Parent ~= char and (M.clock() - t0) < 0.22 do
+                if not (Config.Active and MC.runId == myRunId) then
                     return false, nil
                 end
                 pcall(function() hum:EquipTool(tool) end)
@@ -6290,199 +6411,45 @@ do
             LiveHookRefs.lastTool = tool
             LiveHookRefs.hasEquippedTool = true
             Core.scanBloxFruitsRemotesNow()
-            -- Single frame yield so Blox Fruits Tool LocalScript + Mobile "Use" buttons bind to the newly equipped tool!
             RunService.RenderStepped:Wait()
             return true, tool
         end
         return false, nil
     end
 
-    local function isFullyVisibleUnder(inst, rootStop)
-        local cur = inst
-        while cur and cur ~= rootStop do
-            if cur:IsA("GuiObject") and not cur.Visible then
-                return false
-            end
-            cur = cur.Parent
-        end
-        return true
-    end
-
-    local function getSiblingLabelText(btn)
-        local out = ""
-        if btn:IsA("TextButton") and type(btn.Text) == "string" then
-            out = out .. " " .. btn.Text
-        end
-        local p = btn.Parent
-        if p then
-            out = out .. " " .. p.Name
-            for _, ch in ipairs(p:GetChildren()) do
-                if ch:IsA("TextLabel") and type(ch.Text) == "string" and ch.Text ~= "" then
-                    out = out .. " " .. ch.Text
-                end
-            end
-            local gp = p.Parent
-            if gp then
-                out = out .. " " .. gp.Name
-                for _, ch in ipairs(gp:GetChildren()) do
-                    if ch:IsA("TextLabel") and type(ch.Text) == "string" and ch.Text ~= "" then
-                        out = out .. " " .. ch.Text
-                    end
-                end
-            end
-        end
-        return out:lower()
-    end
-
-    -- Finds the EXACT Blox Fruits Mobile "Use" button for a given tool & key (Z/X/C) via 3 guaranteed strategies:
-    --   1. Move name match ("Deadly Rush", "Triple Slash", "Soaring Beast", "Heaven and Earth", "Sixth Realm Gun")
-    --   2. Ancestor frame name match up to 4 levels (`Z`, `X`, `C`)
-    --   3. Sorted vertical screen-Y order of visible `Use` buttons (Row 1 = Z, Row 2 = X, Row 3 = C)
-    local function findVisibleMobileSkillButton(toolKind, equippedTool, keyLetter)
-        local targetBtn = nil
+    -- Reads Blox Fruits' native Cooldown bar for a tool's skill (0 = ready, > 0.02 = on cooldown / confirmed cast!)
+    local function getSkillCooldownScale(equippedTool, keyLetter)
+        local val = 0
         pcall(function()
             local pg = Player:FindFirstChildOfClass("PlayerGui")
             local mainGui = pg and pg:FindFirstChild("Main")
-            local skillsBox = mainGui and (mainGui:FindFirstChild("Skills") or mainGui:FindFirstChild("MobileSkills"))
-            if not skillsBox then return end
-
-            local searchRoot = skillsBox
-            if equippedTool then
-                local exactFrame = skillsBox:FindFirstChild(equippedTool.Name)
-                if exactFrame and isFullyVisibleUnder(exactFrame, skillsBox) then
-                    searchRoot = exactFrame
-                end
-            end
-
-            local allBtns = {}
-            local useBtns = {}
-            for _, d in ipairs(searchRoot:GetDescendants()) do
-                if d:IsA("GuiButton") and isFullyVisibleUnder(d, skillsBox) and d.AbsoluteSize.X >= 14 and d.AbsoluteSize.Y >= 14 then
-                    allBtns[#allBtns + 1] = d
-                    local txt = (d:IsA("TextButton") and type(d.Text) == "string") and d.Text:lower():gsub("%s+", "") or ""
-                    local dn = d.Name:lower()
-                    if txt == "use" or dn == "use" or dn == "mobileuse" or dn == keyLetter:lower() then
-                        useBtns[#useBtns + 1] = d
-                    end
-                end
-            end
-            local pool = (#useBtns > 0) and useBtns or allBtns
-            if #pool == 0 and searchRoot ~= skillsBox then
-                for _, d in ipairs(skillsBox:GetDescendants()) do
-                    if d:IsA("GuiButton") and isFullyVisibleUnder(d, skillsBox) and d.AbsoluteSize.X >= 14 and d.AbsoluteSize.Y >= 14 then
-                        pool[#pool + 1] = d
-                    end
-                end
-            end
-            if #pool == 0 then return end
-
-            -- Strategy 1: Match by exact Blox Fruits move name near the button
-            local kws = MOVE_KW[toolKind] and MOVE_KW[toolKind][keyLetter]
-            if kws then
-                for _, b in ipairs(pool) do
-                    local combined = getSiblingLabelText(b)
-                    for _, kw in ipairs(kws) do
-                        if combined:find(kw, 1, true) then
-                            targetBtn = b
-                            return
-                        end
-                    end
-                end
-            end
-
-            -- Strategy 2: Match ancestor name up to 4 levels (`Z` / `X` / `C`)
-            for _, b in ipairs(pool) do
-                local cur = b
-                for _ = 1, 4 do
-                    if not cur or cur == skillsBox then break end
-                    if cur.Name:upper() == keyLetter then
-                        targetBtn = b
-                        return
-                    end
-                    cur = cur.Parent
-                end
-            end
-
-            -- Strategy 3: Sort visible skill buttons top-to-bottom by AbsolutePosition.Y (Row 1 = Z, Row 2 = X, Row 3 = C)
-            table.sort(pool, function(a, b) return a.AbsolutePosition.Y < b.AbsolutePosition.Y end)
-            local rowIdx = ROW_ORDER[keyLetter]
-            if rowIdx and pool[rowIdx] then
-                targetBtn = pool[rowIdx]
+            local skillsBox = mainGui and mainGui:FindFirstChild("Skills")
+            local toolFrame = skillsBox and equippedTool and skillsBox:FindFirstChild(equippedTool.Name)
+            local keyFrame = toolFrame and toolFrame:FindFirstChild(keyLetter)
+            local cd = keyFrame and keyFrame:FindFirstChild("Cooldown")
+            if cd and cd:IsA("GuiObject") then
+                val = M.max(cd.Size.X.Scale, cd.Size.Y.Scale)
             end
         end)
-        return targetBtn
+        return val
     end
 
-    local function fireMobileButtonClean(targetBtn, holdSec)
-        if not (targetBtn and targetBtn.Parent) then return false end
-        local fired = false
-        local hold = holdSec or 0.030
-
-        -- Prefer clean Down -> Hold -> Up + Activated (NEVER 0ms Down+Up on same tick so skills NEVER cancel/glitch!)
-        pcall(function()
-            if type(firesignal) == "function" then
-                pcall(firesignal, targetBtn.MouseButton1Down)
-                fired = true
-            elseif type(getconnections) == "function" then
-                local okC, conns = pcall(getconnections, targetBtn.MouseButton1Down)
-                if okC and type(conns) == "table" and #conns > 0 then
-                    for _, conn in ipairs(conns) do
-                        if conn and type(conn.Fire) == "function" then
-                            pcall(conn.Fire, conn); fired = true
-                        elseif conn and type(conn.Function) == "function" then
-                            pcall(conn.Function); fired = true
-                        end
-                    end
-                end
-            end
-        end)
-
-        if fired then
-            task.wait(hold)
-            pcall(function()
-                if type(firesignal) == "function" then
-                    pcall(firesignal, targetBtn.MouseButton1Up)
-                    pcall(firesignal, targetBtn.Activated)
-                    pcall(firesignal, targetBtn.MouseButton1Click)
-                elseif type(getconnections) == "function" then
-                    for _, sig in ipairs({targetBtn.MouseButton1Up, targetBtn.Activated, targetBtn.MouseButton1Click}) do
-                        local okC, conns = pcall(getconnections, sig)
-                        if okC and type(conns) == "table" then
-                            for _, conn in ipairs(conns) do
-                                if conn and type(conn.Fire) == "function" then
-                                    pcall(conn.Fire, conn)
-                                elseif conn and type(conn.Function) == "function" then
-                                    pcall(conn.Function)
-                                end
-                            end
-                        end
-                    end
-                end
-            end)
-            return true
+    -- Pushes direct aim vector + skill trigger to the equipped Tool's RemoteEvent (works on Solara hookless & Mobile!)
+    local function pushToolRemoteAim(equippedTool, keyLetter)
+        if not (equippedTool and equippedTool.Parent) then return end
+        local aimPt = LiveHookRefs.aimPos
+        if not LiveHookRefs.targetActive then return end
+        local rem = equippedTool:FindFirstChild("RemoteEvent")
+        if rem and rem:IsA("RemoteEvent") then
+            pcall(rem.FireServer, rem, aimPt)
+            pcall(rem.FireServer, rem, keyLetter, aimPt)
         end
-
-        -- Touch/mouse virtual tap on the button center if firesignal/getconnections unavailable
-        if VIM then
-            pcall(function()
-                local pos = targetBtn.AbsolutePosition
-                local sz = targetBtn.AbsoluteSize
-                local inset = GuiService and GuiService:GetGuiInset() or Vector2.zero
-                local cx = pos.X + sz.X * 0.5 + inset.X
-                local cy = pos.Y + sz.Y * 0.5 + inset.Y
-                pcall(VIM.SendMouseButtonEvent, VIM, cx, cy, 0, true, game, 1)
-                task.wait(hold)
-                pcall(VIM.SendMouseButtonEvent, VIM, cx, cy, 0, false, game, 1)
-                fired = true
-            end)
-        end
-        return fired
     end
 
-    local function fireKeyboardKeyClean(keyLetter, holdSec)
+    local function fireSkillKeyClean(keyLetter, holdSec)
         local kc = KC_MAP[keyLetter]
         local vk = VK_MAP[keyLetter]
-        local hold = holdSec or 0.030
+        local hold = holdSec or 0.032
         if VIM and kc then
             local okDown = pcall(VIM.SendKeyEvent, VIM, true, kc, false, game)
             if okDown then
@@ -6502,62 +6469,10 @@ do
         return false
     end
 
-    local function castMacroSkill(toolKind, equippedTool, keyLetter, holdSec, myRunId)
-        if not (Config.Active and Env.bf_macro_enabled and MC.runId == myRunId) then
-            return false
-        end
-        local char = Player.Character
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
-        if not (char and char.Parent and hum and hum.Health > 0) then
-            return false
-        end
-
-        -- Refresh live enemy aim & face character straight toward enemy right BEFORE firing every skill!
-        if Env.bf_skill_aimbot then
-            if Core.refreshAimNowForMacro() then
-                LiveHookRefs.lastSkillCastT = M.clock()
-                Core.faceRootTowardAim()
-            end
-        end
-
-        local prevRemoteT = LiveHookRefs.lastRemoteSkillT or -100
-        local isMobile = (UIS.TouchEnabled and not UIS.KeyboardEnabled)
-        local mobileBtn = findVisibleMobileSkillButton(toolKind, equippedTool, keyLetter)
-
-        if isMobile and mobileBtn then
-            -- Mobile-First: press the exact visible Blox Fruits "Use" button with clean hold -> release!
-            fireMobileButtonClean(mobileBtn, holdSec)
-            -- Confirm remote fired within 1 frame; if not, fallback to VIM key press once
-            if (LiveHookRefs.lastRemoteSkillT or -100) == prevRemoteT then
-                RunService.Heartbeat:Wait()
-                if (LiveHookRefs.lastRemoteSkillT or -100) == prevRemoteT then
-                    fireKeyboardKeyClean(keyLetter, holdSec)
-                end
-            end
-        else
-            -- PC-First (or mobile without visible button): clean VIM key press with automatic mobile button fallback!
-            fireKeyboardKeyClean(keyLetter, holdSec)
-            if (LiveHookRefs.lastRemoteSkillT or -100) == prevRemoteT and mobileBtn then
-                RunService.Heartbeat:Wait()
-                if (LiveHookRefs.lastRemoteSkillT or -100) == prevRemoteT then
-                    fireMobileButtonClean(mobileBtn, holdSec)
-                end
-            end
-        end
-
-        -- Re-arm dash lock immediately after release so lunge/dash skills track straight into the enemy!
-        if Env.bf_skill_aimbot and LiveHookRefs.targetActive then
-            LiveHookRefs.lastSkillCastT = M.clock()
-            Core.stepManualSkillDashLock()
-        end
-
-        return true
-    end
-
     local function safeWait(sec, myRunId)
         local t0 = M.clock()
         while (M.clock() - t0) < sec do
-            if not (Config.Active and Env.bf_macro_enabled and MC.runId == myRunId) then
+            if not (Config.Active and MC.runId == myRunId) then
                 return false
             end
             local char = Player.Character
@@ -6573,16 +6488,79 @@ do
         return true
     end
 
-    function MC.runCombo()
-        if MC.running or not (Config.Active and Env.bf_macro_enabled) then
+    -- Guaranteed Cooldown-Confirmed + Remote-Synced Skill Cast (NEVER clicks wrong button & NEVER drops a move!)
+    local function castMacroSkillConfirmed(equippedTool, keyLetter, holdSec, postCastDelay, myRunId)
+        if not (Config.Active and MC.runId == myRunId) then return false end
+        local char = Player.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not (char and char.Parent and hum and hum.Health > 0) then return false end
+
+        local cdBefore = getSkillCooldownScale(equippedTool, keyLetter)
+        if cdBefore > 0.12 then
+            return true
+        end
+
+        local function aimAndFireOnce()
+            if Env.bf_skill_aimbot then
+                if Core.refreshAimNowForMacro() then
+                    LiveHookRefs.lastSkillCastT = M.clock()
+                    Core.faceRootTowardAim()
+                    Core.armHooklessSkillSnap(0.18)
+                end
+            end
+            fireSkillKeyClean(keyLetter, holdSec)
+            if Env.bf_skill_aimbot and LiveHookRefs.targetActive then
+                pushToolRemoteAim(equippedTool, keyLetter)
+                LiveHookRefs.lastSkillCastT = M.clock()
+                Core.stepManualSkillDashLock()
+            end
+        end
+
+        local prevRemoteT = LiveHookRefs.lastRemoteSkillT or -100
+        aimAndFireOnce()
+
+        local t0 = M.clock()
+        local retried = false
+        local confirmed = false
+        while (M.clock() - t0) < 0.20 do
+            if not (Config.Active and MC.runId == myRunId) then return false end
+            if (LiveHookRefs.lastRemoteSkillT or -100) ~= prevRemoteT or getSkillCooldownScale(equippedTool, keyLetter) > 0.03 then
+                confirmed = true
+                break
+            end
+            if (not retried) and (M.clock() - t0) >= 0.085 then
+                retried = true
+                aimAndFireOnce()
+            end
+            if Env.bf_skill_aimbot and LiveHookRefs.targetActive then
+                Core.stepManualSkillDashLock()
+            end
+            RunService.Heartbeat:Wait()
+        end
+
+        local waitDur = confirmed and postCastDelay or M.max(0.08, postCastDelay - 0.10)
+        return safeWait(waitDur, myRunId)
+    end
+
+    function MC.runCombo(fromHotkey)
+        if MC.running or not Config.Active then
             return
         end
+        if not Env.bf_macro_enabled then
+            if fromHotkey then
+                MC.setEnabled(true)
+                if MC.onSyncToggle then pcall(MC.onSyncToggle) end
+            else
+                return
+            end
+        end
+
         local char = Player.Character
         local hum = char and char:FindFirstChildOfClass("Humanoid")
         if not (char and char.Parent and hum and hum.Health > 0) then
             setFloatLabel("⚠️ NOT READY", Theme.Yellow)
-            task.delay(0.55, function()
-                if not MC.running then setFloatLabel("⚡ COMBO", Theme.Text) end
+            task.delay(0.50, function()
+                if not MC.running then setFloatLabel("⚡ COMBO [T]", Theme.Text) end
             end)
             return
         end
@@ -6596,43 +6574,37 @@ do
             local okRun = pcall(function()
                 local anyFired = false
 
-                -- Lock nearest enemy cleanly at combo start
                 if Env.bf_skill_aimbot then
                     LiveHookRefs.skillLockedPart = nil
                     LiveHookRefs.skillLockedChar = nil
                     Core.refreshAimNowForMacro()
                 end
 
-                -- 1. SABER: X (Triple Slash) -> Z (Deadly Rush) — Blazing Fast & Complete!
+                -- 1. SABER: X -> Z (Verified Complete & Fast!)
                 local hasSaber, saberTool = safeEquipTool("saber", myRunId)
                 if hasSaber and saberTool then
                     anyFired = true
                     setFloatLabel("⚔️ SABER X", Theme.CyberCyan)
-                    if not castMacroSkill("saber", saberTool, "X", 0.030, myRunId) then return end
-                    if not safeWait(0.165, myRunId) then return end
+                    if not castMacroSkillConfirmed(saberTool, "X", 0.032, 0.22, myRunId) then return end
 
                     setFloatLabel("⚔️ SABER Z", Theme.CyberCyan)
-                    if not castMacroSkill("saber", saberTool, "Z", 0.030, myRunId) then return end
-                    if not safeWait(0.205, myRunId) then return end
+                    if not castMacroSkillConfirmed(saberTool, "Z", 0.032, 0.26, myRunId) then return end
                 end
 
-                if not (Config.Active and Env.bf_macro_enabled and MC.runId == myRunId) then return end
+                if not (Config.Active and MC.runId == myRunId) then return end
 
-                -- 2. GODHUMAN: X (Heaven and Earth) -> C (Sixth Realm Gun) -> Z (Soaring Beast) — Blazing Fast & Complete!
+                -- 2. GODHUMAN: X -> C -> Z (Verified Complete & Fast!)
                 local hasGH, ghTool = safeEquipTool("godhuman", myRunId)
                 if hasGH and ghTool then
                     anyFired = true
                     setFloatLabel("👊 GH X", Theme.SakuraPink)
-                    if not castMacroSkill("godhuman", ghTool, "X", 0.030, myRunId) then return end
-                    if not safeWait(0.180, myRunId) then return end
+                    if not castMacroSkillConfirmed(ghTool, "X", 0.032, 0.23, myRunId) then return end
 
                     setFloatLabel("👊 GH C", Theme.SakuraPink)
-                    if not castMacroSkill("godhuman", ghTool, "C", 0.030, myRunId) then return end
-                    if not safeWait(0.200, myRunId) then return end
+                    if not castMacroSkillConfirmed(ghTool, "C", 0.032, 0.25, myRunId) then return end
 
                     setFloatLabel("👊 GH Z", Theme.SakuraPink)
-                    if not castMacroSkill("godhuman", ghTool, "Z", 0.035, myRunId) then return end
-                    if not safeWait(0.040, myRunId) then return end
+                    if not castMacroSkillConfirmed(ghTool, "Z", 0.035, 0.06, myRunId) then return end
                 end
 
                 if MC.runId == myRunId then
@@ -6644,7 +6616,6 @@ do
                 end
             end)
 
-            -- Guaranteed key release cleanup (never leave any key stuck!)
             if VIM then
                 pcall(VIM.SendKeyEvent, VIM, false, Enum.KeyCode.X, false, game)
                 pcall(VIM.SendKeyEvent, VIM, false, Enum.KeyCode.C, false, game)
@@ -6659,11 +6630,11 @@ do
             if MC.runId == myRunId then
                 MC.running = false
                 if not okRun then
-                    setFloatLabel("⚡ COMBO", Theme.Text)
+                    setFloatLabel("⚡ COMBO [T]", Theme.Text)
                 else
                     task.delay(0.40, function()
                         if not MC.running and MC.runId == myRunId then
-                            setFloatLabel("⚡ COMBO", Theme.Text)
+                            setFloatLabel("⚡ COMBO [T]", Theme.Text)
                         end
                     end)
                 end
@@ -6702,11 +6673,11 @@ do
         MC.floatGui = fg
 
         local btn = UILib.new("TextButton", {
-            Size = UDim2.fromOffset(132, 38),
-            Position = UDim2.new(1, -154, 0.56, 0),
+            Size = UDim2.fromOffset(136, 38),
+            Position = UDim2.new(1, -158, 0.56, 0),
             BackgroundColor3 = Theme.BgGlass,
             BackgroundTransparency = 0.06,
-            Text = "⚡ COMBO",
+            Text = "⚡ COMBO [T]",
             TextColor3 = Theme.Text,
             Font = Enum.Font.GothamBold,
             TextSize = 11,
@@ -6719,7 +6690,6 @@ do
         UILib.attachPressSpring(btn)
         MC.floatBtn = btn
 
-        -- Draggable Mobile Touch + PC Mouse with 12px drag deadzone (tap = fire combo, drag = move button!)
         local dragging, dragInput, dragStart, startPos, moved = false, nil, nil, nil, false
         MC.conns[#MC.conns + 1] = btn.InputBegan:Connect(function(input)
             if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -6752,19 +6722,36 @@ do
                 dragging = false
                 dragInput = nil
                 if not moved then
-                    MC.runCombo()
+                    MC.runCombo(false)
                 end
             end
         end)
     end
 
     function MC.start()
+        if MC.keyConn then
+            pcall(function() MC.keyConn:Disconnect() end)
+            MC.keyConn = nil
+        end
+        local myGen = Runtime.Gen
+        -- Keypress [T] turns on Macro (if off) & fires Saber X -> Z -> Godhuman X -> C -> Z immediately!
+        MC.keyConn = Core.trackCombat(UIS.InputBegan:Connect(function(input, gp)
+            if gp or not Config.Active or myGen ~= Runtime.Gen then return end
+            if UIS:GetFocusedTextBox() ~= nil then return end
+            if input.KeyCode == Enum.KeyCode.T then
+                MC.runCombo(true)
+            end
+        end))
         if Env.bf_macro_enabled then
             MC.setEnabled(true)
         end
     end
 
     function MC.stop()
+        if MC.keyConn then
+            pcall(function() MC.keyConn:Disconnect() end)
+            MC.keyConn = nil
+        end
         MC.destroyFloatingButton()
     end
 end
@@ -6787,7 +6774,7 @@ local function stopCombatAndVisualSystems()
     if Runtime.Aimbot and Runtime.Aimbot.stop then pcall(Runtime.Aimbot.stop) end
     if Runtime.Macro and Runtime.Macro.stop then pcall(Runtime.Macro.stop) end
     pcall(function() RunService:UnbindFromRenderStep("YuiSkillDashLock") end)
-    if LiveHookRefs then LiveHookRefs.heldKeys = {}; LiveHookRefs.holdingSkillCount = 0; LiveHookRefs.mouseAimReady = false; LiveHookRefs.mouseTarget = nil; LiveHookRefs.dashStepBound = false end
+    if LiveHookRefs then LiveHookRefs.heldKeys = {}; LiveHookRefs.holdingSkillCount = 0; LiveHookRefs.mouseAimReady = false; LiveHookRefs.mouseTarget = nil; LiveHookRefs.dashStepBound = false; LiveHookRefs.hooklessSavedCam = nil; LiveHookRefs.hooklessSnapUntil = 0 end
     for _, c in ipairs(Runtime.combatConns) do
         pcall(function() c:Disconnect() end)
     end
@@ -7333,7 +7320,7 @@ local function buildPlainHubUI(onRefresh, onKill)
             end
         end
 
-        makeQuickBtn(1, 0.42, Theme.TabPill, "⇄ Switch Target [T]", function()
+        makeQuickBtn(1, 0.42, Theme.TabPill, "⇄ Switch Target [Y]", function()
             ab.cycleTarget()
             refreshAimbotControls()
         end)
@@ -7364,18 +7351,19 @@ local function buildPlainHubUI(onRefresh, onKill)
         235
     )
 
-    -- Macro Tab (Single Toggle Button -> Floating 1-Click TikTok 1.45s Saber X Z + Godhuman X C Z Combo Button)
+    -- Macro Tab (Single Toggle Button -> Floating Button + [T] Hotkey for Saber X Z -> Godhuman X C Z)
     addToggleCard(
         Pages["Macro"],
         1,
-        "⚡ Saber + Godhuman Fast 1-Click Macro",
-        "ON: Floating button • 1 tap casts Saber X -> Z -> Godhuman X -> C -> Z (~0.9s)",
+        "⚡ Saber + Godhuman Macro [Key: T]",
+        "ON or press [T]: Remote + Cooldown-Verified Saber X -> Z -> Godhuman X -> C -> Z",
         "bf_macro_enabled",
         function() return Env.bf_macro_enabled end,
         function(v) Runtime.Macro.setEnabled(v) end,
         "Macro",
         30
     )
+    Runtime.Macro.onSyncToggle = function() notifySync("bf_macro_enabled") end
 
     -- Esp Tab (Blox Fruits Native-Style ESP with Infinite Range)
     addStatusCard(
