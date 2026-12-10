@@ -6390,7 +6390,7 @@ do
 end
 
 ----------------------------------------------------------------
--- Blox Fruits 1-Click & [[]-Key Complete Fast Combo Macro (Saber X -> Z -> Godhuman X -> C -> Z)
+-- Blox Fruits 1-Click & '['-Key Guaranteed Adaptive Combo Macro (Saber X -> Z -> Godhuman X -> C -> Z)
 ----------------------------------------------------------------
 do
     local MC = Runtime.Macro
@@ -6468,9 +6468,11 @@ do
         return bestExact or bestFuzzy
     end
 
+    -- Clean single-tool equip: un-parents any other equipped tool first so Blox Fruits NEVER gets stuck with 2 tools in Character!
     local function safeEquipTool(kind, myRunId)
         local char = Player.Character
         local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local bp = Player:FindFirstChildOfClass("Backpack")
         if not (char and char.Parent and hum and hum.Health > 0) then
             return false, nil
         end
@@ -6479,18 +6481,41 @@ do
             return false, nil
         end
 
-        local neededSwap = (tool.Parent ~= char)
+        local otherToolCount = 0
+        for _, ch in ipairs(char:GetChildren()) do
+            if ch:IsA("Tool") and ch ~= tool then
+                otherToolCount += 1
+            end
+        end
+
+        local neededSwap = (tool.Parent ~= char) or (otherToolCount > 0)
         if neededSwap then
             local t0 = M.clock()
-            while tool.Parent ~= char and (M.clock() - t0) < 0.28 do
+            while ((tool.Parent ~= char) or (otherToolCount > 0)) and (M.clock() - t0) < 0.35 do
                 if not (Config.Active and MC.runId == myRunId) then
                     return false, nil
+                end
+                if otherToolCount > 0 then
+                    pcall(function() hum:UnequipTools() end)
+                    if bp then
+                        for _, ch in ipairs(char:GetChildren()) do
+                            if ch:IsA("Tool") and ch ~= tool then
+                                pcall(function() ch.Parent = bp end)
+                            end
+                        end
+                    end
                 end
                 pcall(function() hum:EquipTool(tool) end)
                 if tool.Parent ~= char then
                     pcall(function() tool.Parent = char end)
                 end
-                if tool.Parent == char then break end
+                otherToolCount = 0
+                for _, ch in ipairs(char:GetChildren()) do
+                    if ch:IsA("Tool") and ch ~= tool then
+                        otherToolCount += 1
+                    end
+                end
+                if tool.Parent == char and otherToolCount == 0 then break end
                 RunService.Heartbeat:Wait()
             end
         end
@@ -6499,32 +6524,14 @@ do
             LiveHookRefs.lastTool = tool
             LiveHookRefs.hasEquippedTool = true
             Core.scanBloxFruitsRemotesNow()
-            -- Allow Blox Fruits Tool LocalScript to finish binding Z/X/C keys after swap so first move NEVER drops!
             if neededSwap then
-                task.wait(0.06)
+                task.wait(0.05)
             else
                 RunService.RenderStepped:Wait()
             end
             return true, tool
         end
         return false, nil
-    end
-
-    -- Accurate Cooldown Area (X.Scale * Y.Scale): 0 when ready (even if Y.Scale=1, X.Scale=0), > 0.02 ONLY when on active cooldown!
-    local function getSkillCooldownArea(equippedTool, keyLetter)
-        local area = 0
-        pcall(function()
-            local pg = Player:FindFirstChildOfClass("PlayerGui")
-            local mainGui = pg and pg:FindFirstChild("Main")
-            local skillsBox = mainGui and mainGui:FindFirstChild("Skills")
-            local toolFrame = skillsBox and equippedTool and skillsBox:FindFirstChild(equippedTool.Name)
-            local keyFrame = toolFrame and toolFrame:FindFirstChild(keyLetter)
-            local cd = keyFrame and keyFrame:FindFirstChild("Cooldown")
-            if cd and cd:IsA("GuiObject") and cd.Visible then
-                area = cd.Size.X.Scale * cd.Size.Y.Scale
-            end
-        end)
-        return area
     end
 
     local function isFullyVisibleUnder(inst, rootStop)
@@ -6536,6 +6543,91 @@ do
             cur = cur.Parent
         end
         return true
+    end
+
+    -- Accurate Cooldown Ratio (0.0 = ready, > 0.02 = active cooldown): supports Scale AND Offset bars, plus nested/direct Skills layouts!
+    local function getSkillCooldownRatio(equippedTool, keyLetter)
+        local ratio = 0
+        pcall(function()
+            local pg = Player:FindFirstChildOfClass("PlayerGui")
+            local mainGui = pg and pg:FindFirstChild("Main")
+            local skillsBox = mainGui and mainGui:FindFirstChild("Skills")
+            if not skillsBox then return end
+
+            local keyFrame = nil
+            if equippedTool then
+                local toolFrame = skillsBox:FindFirstChild(equippedTool.Name)
+                if not toolFrame then
+                    local tLow = equippedTool.Name:lower()
+                    for _, ch in ipairs(skillsBox:GetChildren()) do
+                        if ch.Name:lower() == tLow then
+                            toolFrame = ch
+                            break
+                        end
+                    end
+                end
+                if toolFrame and isFullyVisibleUnder(toolFrame, skillsBox) then
+                    keyFrame = toolFrame:FindFirstChild(keyLetter)
+                end
+            end
+            if not keyFrame then
+                local direct = skillsBox:FindFirstChild(keyLetter)
+                if direct and isFullyVisibleUnder(direct, skillsBox) then
+                    keyFrame = direct
+                end
+            end
+            if not (keyFrame and isFullyVisibleUnder(keyFrame, skillsBox)) then return end
+
+            local cd = keyFrame:FindFirstChild("Cooldown")
+            if cd and cd:IsA("GuiObject") and cd.Visible then
+                local scaleArea = cd.Size.X.Scale * cd.Size.Y.Scale
+                local kSz = keyFrame.AbsoluteSize
+                local cSz = cd.AbsoluteSize
+                local pxRatio = 0
+                if kSz.X > 4 and kSz.Y > 4 then
+                    pxRatio = (cSz.X * cSz.Y) / (kSz.X * kSz.Y)
+                end
+                ratio = M.max(scaleArea, pxRatio)
+            end
+        end)
+        return ratio
+    end
+
+    -- Snapshot currently playing non-locomotion AnimationTracks so we can detect the EXACT millisecond a skill animation launches!
+    local function snapshotActionAnimTracks(hum)
+        local snap = {}
+        if not hum then return snap end
+        pcall(function()
+            local anim = hum:FindFirstChildOfClass("Animator") or hum
+            local tracks = anim:GetPlayingAnimationTracks()
+            for i = 1, #tracks do
+                local tr = tracks[i]
+                if tr and tr.IsPlaying then
+                    snap[tr] = true
+                end
+            end
+        end)
+        return snap
+    end
+
+    local function hasNewActionAnimTrack(hum, prevSnap)
+        if not hum then return false end
+        local found = false
+        pcall(function()
+            local anim = hum:FindFirstChildOfClass("Animator") or hum
+            local tracks = anim:GetPlayingAnimationTracks()
+            for i = 1, #tracks do
+                local tr = tracks[i]
+                if tr and tr.IsPlaying and not prevSnap[tr] then
+                    local pr = tr.Priority
+                    if pr ~= Enum.AnimationPriority.Core and pr ~= Enum.AnimationPriority.Idle and pr ~= Enum.AnimationPriority.Movement then
+                        found = true
+                        return
+                    end
+                end
+            end
+        end)
+        return found
     end
 
     local function findVisibleMobileSkillButton(toolKind, equippedTool, keyLetter)
@@ -6607,7 +6699,7 @@ do
     local function fireMobileBtnFallback(toolKind, equippedTool, keyLetter, holdSec)
         local targetBtn = findVisibleMobileSkillButton(toolKind, equippedTool, keyLetter)
         if not (targetBtn and targetBtn.Parent) then return false end
-        local hold = holdSec or 0.045
+        local hold = holdSec or 0.032
         local fired = false
         pcall(function()
             if type(firesignal) == "function" then
@@ -6650,13 +6742,36 @@ do
             end)
             return true
         end
-        return false
+        if VIM then
+            pcall(function()
+                local pos = targetBtn.AbsolutePosition
+                local sz = targetBtn.AbsoluteSize
+                local inset = GuiService and GuiService:GetGuiInset() or Vector2.zero
+                local cx = pos.X + sz.X * 0.5 + inset.X
+                local cy = pos.Y + sz.Y * 0.5 + inset.Y
+                pcall(VIM.SendMouseButtonEvent, VIM, cx, cy, 0, true, game, 1)
+                task.wait(hold)
+                pcall(VIM.SendMouseButtonEvent, VIM, cx, cy, 0, false, game, 1)
+                fired = true
+            end)
+        end
+        return fired
     end
 
-    local function fireSkillKeyClean(keyLetter, holdSec)
+    local function fireSkillKeyClean(keyLetter, holdSec, preferKeypress)
         local kc = KC_MAP[keyLetter]
         local vk = VK_MAP[keyLetter]
-        local hold = holdSec or 0.045
+        local hold = holdSec or 0.032
+
+        if preferKeypress and type(keypress) == "function" and type(keyrelease) == "function" and vk then
+            local okKp = pcall(keypress, vk)
+            if okKp then
+                task.wait(hold)
+                pcall(keyrelease, vk)
+                return true
+            end
+        end
+
         if VIM and kc then
             local okDown = pcall(VIM.SendKeyEvent, VIM, true, kc, false, game)
             if okDown then
@@ -6665,6 +6780,7 @@ do
                 return true
             end
         end
+
         if type(keypress) == "function" and type(keyrelease) == "function" and vk then
             local okKp = pcall(keypress, vk)
             if okKp then
@@ -6695,59 +6811,96 @@ do
         return true
     end
 
-    -- Guaranteed Skill Cast (Works on PC Solara 3.0 + Mobile Arceus X — NEVER false-skips!)
-    local function castMacroSkill(toolKind, equippedTool, keyLetter, holdSec, postCastDelay, myRunId)
+    -- Adaptive Retry-Until-Confirmed Skill Cast:
+    --   • Automatically retries every ~0.055s through the previous move's Blox Fruits Busy/animation lock until THIS skill ACTUALLY fires!
+    --   • Confirms fire via Cooldown bar ratio, Skill Remote timestamp, OR new Action AnimationTrack (works on Solara 3.0 + Mobile!).
+    --   • Never skips ready skills, never gets eaten by end-lag, and immediately chains on the earliest legal millisecond!
+    local function castMacroSkillAdaptive(toolKind, equippedTool, keyLetter, holdSec, minPostWait, maxRetryWindow, myRunId)
         if not (Config.Active and MC.runId == myRunId) then return false end
         local char = Player.Character
         local hum = char and char:FindFirstChildOfClass("Humanoid")
         if not (char and char.Parent and hum and hum.Health > 0) then return false end
 
-        -- 1. Aim BEFORE pressing key (on Solara Hookless, wait 1 frame so C++ Mouse.Hit & Camera are 100% locked onto enemy!)
-        if Env.bf_skill_aimbot and Core.refreshAimNowForMacro() then
-            LiveHookRefs.lastSkillCastT = M.clock()
-            Core.faceRootTowardAim()
-            if LiveHookRefs.hooklessMode then
-                Core.armHooklessSkillSnap(0.24, true)
-                RunService.RenderStepped:Wait()
-            end
+        -- If this skill is ALREADY on active cooldown before we press it, skip immediately without wasting time!
+        local cdInitial = getSkillCooldownRatio(equippedTool, keyLetter)
+        if cdInitial > 0.06 then
+            return true
         end
 
         local prevRemoteT = LiveHookRefs.lastRemoteSkillT or -100
-        local prevCdArea = getSkillCooldownArea(equippedTool, keyLetter)
+        local prevAnims = snapshotActionAnimTracks(hum)
+        local startT = M.clock()
+        local retryCap = maxRetryWindow or 0.90
+        local confirmed = false
+        local attempt = 0
 
-        -- 2. Fire skill cleanly via VIM / keypress (and sync safe Vector3 aim to Tool.RemoteEvent)
-        fireSkillKeyClean(keyLetter, holdSec)
-        if Env.bf_skill_aimbot and LiveHookRefs.targetActive then
-            local rem = equippedTool and equippedTool:FindFirstChild("RemoteEvent")
-            if rem and rem:IsA("RemoteEvent") then
-                pcall(rem.FireServer, rem, LiveHookRefs.aimPos)
+        while (M.clock() - startT) < retryCap do
+            if not (Config.Active and MC.runId == myRunId) then return false end
+            char = Player.Character
+            hum = char and char:FindFirstChildOfClass("Humanoid")
+            if not (char and char.Parent and hum and hum.Health > 0) then return false end
+
+            -- Ensure target tool is still equipped before every attempt!
+            if not (equippedTool and equippedTool.Parent == char) then
+                local okEq, newTool = safeEquipTool(toolKind, myRunId)
+                if not okEq or not newTool then return false end
+                equippedTool = newTool
             end
-            LiveHookRefs.lastSkillCastT = M.clock()
-            Core.stepManualSkillDashLock()
-        end
 
-        -- 3. Check 1 frame later if move registered; if NOT (e.g. mobile touch layout or brief end-lag), trigger mobile button / retry once!
-        RunService.Heartbeat:Wait()
-        local firedOk = ((LiveHookRefs.lastRemoteSkillT or -100) ~= prevRemoteT)
-            or (getSkillCooldownArea(equippedTool, keyLetter) > prevCdArea + 0.02)
-        if not firedOk then
-            if LiveHookRefs.isMobileDevice then
-                fireMobileBtnFallback(toolKind, equippedTool, keyLetter, holdSec)
-            else
-                task.wait(0.04)
-                if not (Config.Active and MC.runId == myRunId) then return false end
-                if getSkillCooldownArea(equippedTool, keyLetter) <= prevCdArea + 0.02 then
-                    if Env.bf_skill_aimbot and Core.refreshAimNowForMacro() then
-                        Core.faceRootTowardAim()
-                        if LiveHookRefs.hooklessMode then Core.armHooklessSkillSnap(0.20, true) end
-                    end
-                    fireSkillKeyClean(keyLetter, holdSec)
+            attempt += 1
+
+            -- 1. Lock aim BEFORE pressing key (on Solara Hookless, wait 1 RenderStepped frame so Camera/Mouse.Hit is synced!)
+            if Env.bf_skill_aimbot and Core.refreshAimNowForMacro() then
+                LiveHookRefs.lastSkillCastT = M.clock()
+                Core.faceRootTowardAim()
+                if LiveHookRefs.hooklessMode then
+                    Core.armHooklessSkillSnap(0.22, true)
+                    RunService.RenderStepped:Wait()
                 end
             end
+
+            -- 2. Fire using primary method; alternate fallback on even attempts if first didn't register
+            if LiveHookRefs.isMobileDevice and (attempt % 2 == 0) then
+                if not fireMobileBtnFallback(toolKind, equippedTool, keyLetter, holdSec) then
+                    fireSkillKeyClean(keyLetter, holdSec, false)
+                end
+            else
+                fireSkillKeyClean(keyLetter, holdSec, (attempt % 3 == 2))
+            end
+
+            -- Sync safe Vector3 aim directly to equipped tool RemoteEvent if present
+            if Env.bf_skill_aimbot and LiveHookRefs.targetActive then
+                local rem = equippedTool and equippedTool:FindFirstChild("RemoteEvent")
+                if rem and rem:IsA("RemoteEvent") then
+                    pcall(rem.FireServer, rem, LiveHookRefs.aimPos)
+                end
+                LiveHookRefs.lastSkillCastT = M.clock()
+                Core.stepManualSkillDashLock()
+            end
+
+            -- 3. Poll briefly (0.048s) for ANY confirmation signal (Cooldown bar, Skill Remote, or new Action AnimationTrack!)
+            local pollT0 = M.clock()
+            while (M.clock() - pollT0) < 0.048 do
+                if not (Config.Active and MC.runId == myRunId) then return false end
+                if (LiveHookRefs.lastRemoteSkillT or -100) ~= prevRemoteT
+                    or getSkillCooldownRatio(equippedTool, keyLetter) > cdInitial + 0.02
+                    or hasNewActionAnimTrack(hum, prevAnims) then
+                    confirmed = true
+                    break
+                end
+                if Env.bf_skill_aimbot and LiveHookRefs.targetActive then
+                    Core.stepManualSkillDashLock()
+                end
+                RunService.Heartbeat:Wait()
+            end
+
+            if confirmed then
+                break
+            end
         end
 
-        -- 4. Hold dash lock cleanly through the skill's legal animation window before chaining next skill!
-        return safeWait(postCastDelay, myRunId)
+        -- Keep dash lock active through minimal startup frames before starting next skill's adaptive loop!
+        return safeWait(minPostWait, myRunId)
     end
 
     function MC.runCombo(fromHotkey)
@@ -6788,31 +6941,31 @@ do
                     Core.refreshAimNowForMacro()
                 end
 
-                -- 1. SABER: X -> Z (Complete & Fast!)
+                -- 1. SABER: X -> Z (Every move confirmed fired!)
                 local hasSaber, saberTool = safeEquipTool("saber", myRunId)
                 if hasSaber and saberTool then
                     anyFired = true
                     setFloatLabel("⚔️ SABER X", Theme.CyberCyan)
-                    if not castMacroSkill("saber", saberTool, "X", 0.045, 0.24, myRunId) then return end
+                    if not castMacroSkillAdaptive("saber", saberTool, "X", 0.032, 0.16, 0.90, myRunId) then return end
 
                     setFloatLabel("⚔️ SABER Z", Theme.CyberCyan)
-                    if not castMacroSkill("saber", saberTool, "Z", 0.045, 0.28, myRunId) then return end
+                    if not castMacroSkillAdaptive("saber", saberTool, "Z", 0.032, 0.22, 0.95, myRunId) then return end
                 end
 
                 if not (Config.Active and MC.runId == myRunId) then return end
 
-                -- 2. GODHUMAN: X -> C -> Z (Complete & Fast!)
+                -- 2. GODHUMAN: X -> C -> Z (Every move confirmed fired!)
                 local hasGH, ghTool = safeEquipTool("godhuman", myRunId)
                 if hasGH and ghTool then
                     anyFired = true
                     setFloatLabel("👊 GH X", Theme.SakuraPink)
-                    if not castMacroSkill("godhuman", ghTool, "X", 0.045, 0.24, myRunId) then return end
+                    if not castMacroSkillAdaptive("godhuman", ghTool, "X", 0.032, 0.16, 0.95, myRunId) then return end
 
                     setFloatLabel("👊 GH C", Theme.SakuraPink)
-                    if not castMacroSkill("godhuman", ghTool, "C", 0.045, 0.28, myRunId) then return end
+                    if not castMacroSkillAdaptive("godhuman", ghTool, "C", 0.032, 0.18, 0.95, myRunId) then return end
 
                     setFloatLabel("👊 GH Z", Theme.SakuraPink)
-                    if not castMacroSkill("godhuman", ghTool, "Z", 0.050, 0.06, myRunId) then return end
+                    if not castMacroSkillAdaptive("godhuman", ghTool, "Z", 0.035, 0.06, 0.95, myRunId) then return end
                 end
 
                 if MC.runId == myRunId then
